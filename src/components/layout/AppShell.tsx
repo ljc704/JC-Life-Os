@@ -22,9 +22,8 @@ import { cn, getTodayISO } from '../../lib/utils'
 import type { ModuleId, TaskStatus } from '../../types/lifeos'
 import { Button, CustomSelect, Input } from '../ui/Primitives'
 import { AiAssistantDrawer } from './AiAssistantDrawer'
-import { LoFiPlayer } from './LoFiPlayer'
 
-const GROUPS: NavItem['group'][] = ['核心日常', '學習與成長', '財經與量化', '生活與系統']
+const GROUPS: NavItem['group'][] = ['核心日常', '學習與成長', '財經與資產', '生活與系統']
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>
@@ -128,15 +127,13 @@ export function AppShell({
   const badges = useMemo<Partial<Record<ModuleId, number>>>(() => {
     const openTasks = data.tasks.filter((t) => t.status !== 'done').length
     const pendingGemini = data.geminiZone.filter((g) => g.status === 'pending').length
-    const activeProjects = data.projects.filter((p) => p.status === 'doing').length
     const readingBooks = data.books.filter((b) => b.status === 'reading').length
     return {
       calendar: pendingGemini > 0 ? pendingGemini : undefined,
       tasks: openTasks > 0 ? openTasks : undefined,
-      projects: activeProjects > 0 ? activeProjects : undefined,
       reading: readingBooks > 0 ? readingBooks : undefined,
     }
-  }, [data.tasks, data.geminiZone, data.projects, data.books])
+  }, [data.tasks, data.geminiZone, data.books])
 
   const activeNav = NAV_ITEMS.find((n) => n.id === activeModule) ?? NAV_ITEMS[0]
   const isConnected = Boolean(syncConfig.appsScriptUrl && syncConfig.passphrase)
@@ -314,8 +311,6 @@ export function AppShell({
               {syncConfig.lastSyncedAt ?? (isConnected ? '就緒' : '設定')}
             </span>
           </button>
-
-          <LoFiPlayer />
         </div>
       </aside>
 
@@ -420,7 +415,7 @@ export function AppShell({
       )}
 
       {/* Main Content Area */}
-      <main className="min-h-dvh pb-40 lg:pl-[264px] lg:pb-12">
+      <main className="min-h-dvh pb-24 lg:pl-[264px] lg:pb-12">
         <div className="mx-auto max-w-6xl px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
           {children}
         </div>
@@ -434,21 +429,17 @@ export function AppShell({
           hapticTap()
           setQuickOpen(true)
         }}
-        className="fixed right-4 bottom-[122px] z-25 flex h-12 w-12 cursor-pointer items-center justify-center rounded-2xl bg-[var(--accent)] text-[var(--accent-fg)] shadow-lg transition-transform active:scale-95 lg:hidden"
+        className="fixed right-4 bottom-[76px] z-25 flex h-12 w-12 cursor-pointer items-center justify-center rounded-2xl bg-[var(--accent)] text-[var(--accent-fg)] shadow-lg transition-transform active:scale-95 lg:hidden"
         aria-label="單手快速記一筆"
       >
         <Plus className="h-5 w-5" />
       </button>
 
-      {/* Mobile Bottom Dock: Compact Lo-Fi Strip + 4+1 Primary Navigation */}
+      {/* Mobile Bottom Dock: 4+1 Primary Navigation */}
       <nav
         aria-label="手機底部導覽列"
         className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/96 backdrop-blur-md lg:hidden"
       >
-        <div className="flex items-center justify-between border-b border-[var(--border-subtle)]/70 px-3 py-1.5">
-          <span className="text-[11px] font-medium text-[var(--text-muted)]">Lo-Fi</span>
-          <LoFiPlayer compact />
-        </div>
         <div className="grid grid-cols-5 px-1 pt-1.5 pb-1">
           {MOBILE_PRIMARY_IDS.map((id) => {
             const item = NAV_ITEMS.find((n) => n.id === id)!
@@ -594,10 +585,7 @@ export function AppShell({
           />
           <div className="pb-safe relative z-10 max-h-[82dvh] w-full overflow-y-auto rounded-t-3xl border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 pt-4 pb-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
-              <div>
-                <h2 className="text-base font-semibold text-[var(--text-primary)]">全部分類（14 大模組）</h2>
-                <p className="text-xs text-[var(--text-muted)]">點選任意模組快速切換</p>
-              </div>
+              <h2 className="text-base font-semibold text-[var(--text-primary)]">全部分類</h2>
               <button
                 type="button"
                 onClick={() => setDrawerOpen(false)}

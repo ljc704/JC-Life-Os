@@ -24,15 +24,6 @@ import {
 } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts'
 import { useLifeOS } from '../../context/LifeOSContext'
 import { GEMINI_ZONE_SYSTEM_PROMPT } from '../../data/geminiPrompt'
 import { fetchFromAppsScript } from '../../lib/api'
@@ -49,7 +40,7 @@ import {
   type NotifPermissionState,
 } from '../../lib/notifications'
 import { buildPairingUrl } from '../../lib/pairing'
-import { addDaysISO, cn, diffDays, getTodayISO, getTodayWeekday, getWeekdayName } from '../../lib/utils'
+import { cn, diffDays, getTodayISO, getTodayWeekday, getWeekdayName } from '../../lib/utils'
 import {
   Badge,
   Button,
@@ -61,7 +52,7 @@ import {
   SubTabs,
 } from '../ui/Primitives'
 
-type SystemTab = 'weekly' | 'timeline' | 'archive' | 'settings'
+type SystemTab = 'settings' | 'archive'
 
 const LANG_OPTIONS = [
   { value: 'ZH', label: '中文 ZH' },
@@ -355,17 +346,6 @@ export function SystemModule() {
     )
   }
 
-  // Real last-7-days completed task counts (zero fake numbers!)
-  const weeklyChartData = useMemo(() => {
-    const days = []
-    for (let offset = -6; offset <= 0; offset++) {
-      const iso = addDaysISO(today, offset)
-      const completed = data.tasks.filter((t) => t.status === 'done' && t.completed_at === iso).length
-      days.push({ day: iso.slice(5), completed })
-    }
-    return days
-  }, [data.tasks, today])
-
   const completedTasks = data.tasks.filter(
     (t) =>
       t.status === 'done' &&
@@ -373,21 +353,6 @@ export function SystemModule() {
         t.title.includes(archiveSearch) ||
         t.target.includes(archiveSearch))
   )
-
-  const growthEvents = useMemo(() => {
-    const doneProjects = data.projects
-      .filter((p) => p.status === 'done')
-      .map((p) => ({ period: p.end_date || '已完成', title: `完成專案：${p.title}`, detail: `分類：${p.category}` }))
-    const doneMilestones = data.gradResearch
-      .filter((g) => g.status === 'done')
-      .map((g) => ({ period: g.target_date || '已完成', title: `達成里程碑：${g.milestone}`, detail: g.notes || g.track }))
-    const doneBooks = data.books
-      .filter((b) => b.status === 'done')
-      .map((b) => ({ period: b.updated_at || '已讀完', title: `讀完《${b.title}》`, detail: `共 ${b.total_pages} 頁` }))
-    return [...doneProjects, ...doneMilestones, ...doneBooks].sort((a, b) =>
-      b.period.localeCompare(a.period)
-    )
-  }, [data.projects, data.gradResearch, data.books])
 
   const rssSources = data.systemConfig.filter((c) => c.key.startsWith('rss_'))
 
@@ -507,16 +472,14 @@ export function SystemModule() {
 
   return (
     <div>
-      <PageHeader title="覆盤與系統" />
+      <PageHeader title="系統" />
 
       <SubTabs
         active={tab}
         onChange={setTab}
         tabs={[
-          { id: 'settings', label: '安全、同步與主題' },
-          { id: 'weekly', label: '每週自動統計' },
-          { id: 'timeline', label: '成長時間軸', count: growthEvents.length },
-          { id: 'archive', label: '歷史已完成庫', count: completedTasks.length },
+          { id: 'settings', label: '系統設定' },
+          { id: 'archive', label: '已完成任務', count: completedTasks.length },
         ]}
       />
 
@@ -1242,85 +1205,10 @@ export function SystemModule() {
         </div>
       )}
 
-      {tab === 'weekly' && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Card>
-              <div className="text-xs text-[var(--text-muted)]">近 7 天完成任務</div>
-              <div className="font-mono-num mt-1 text-2xl font-bold text-[var(--sage)]">
-                {weeklyChartData.reduce((s, d) => s + d.completed, 0)} 件
-              </div>
-            </Card>
-            <Card>
-              <div className="text-xs text-[var(--text-muted)]">待處理任務</div>
-              <div className="font-mono-num mt-1 text-2xl font-bold text-[var(--accent)]">
-                {data.tasks.filter((t) => t.status !== 'done').length} 件
-              </div>
-            </Card>
-            <Card>
-              <div className="text-xs text-[var(--text-muted)]">在讀書籍</div>
-              <div className="font-mono-num mt-1 text-2xl font-bold">
-                {data.books.filter((b) => b.status === 'reading').length} 本
-              </div>
-            </Card>
-            <Card>
-              <div className="text-xs text-[var(--text-muted)]">進行中專案</div>
-              <div className="font-mono-num mt-1 text-2xl font-bold">
-                {data.projects.filter((p) => p.status === 'doing').length} 項
-              </div>
-            </Card>
-          </div>
-
-          <Card>
-            <h2 className="mb-4 text-sm font-semibold">近 7 天每日實際完成任務統計</h2>
-            <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={weeklyChartData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" />
-                  <XAxis dataKey="day" tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: 'var(--bg-surface)',
-                      border: '1px solid var(--border-subtle)',
-                      borderRadius: '12px',
-                      fontSize: '12px',
-                    }}
-                  />
-                  <Bar dataKey="completed" name="完成任務數" fill="#8A5A3B" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </Card>
-        </div>
-      )}
-
-      {tab === 'timeline' && (
-        <Card>
-          <h2 className="mb-4 text-sm font-semibold">個人成長時間軸（自動彙整已完成專案、里程碑與書籍）</h2>
-          {growthEvents.length === 0 ? (
-            <EmptyState text="尚無成長紀錄" />
-          ) : (
-            <div className="space-y-5 border-l-2 border-[var(--border-strong)] pl-5">
-              {growthEvents.map((ev, idx) => (
-                <div key={`${ev.period}-${idx}`} className="relative">
-                  <span className="absolute top-1.5 -left-[27px] h-2.5 w-2.5 rounded-full bg-[var(--accent)] ring-4 ring-[var(--bg-surface)]" />
-                  <div className="font-mono-num text-xs text-[var(--accent)]">{ev.period}</div>
-                  <h3 className="mt-0.5 text-sm font-semibold">{ev.title}</h3>
-                  <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
-                    {ev.detail}
-                  </p>
-                </div>
-              ))}
-            </div>
-          )}
-        </Card>
-      )}
-
       {tab === 'archive' && (
         <Card>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold">歷史已完成任務搜尋庫</h2>
+            <h2 className="text-sm font-semibold">已完成任務</h2>
             <div className="relative w-full sm:w-64">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
               <Input

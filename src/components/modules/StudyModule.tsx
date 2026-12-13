@@ -1,4 +1,4 @@
-import { Check, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Award, Check, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useLifeOS } from '../../context/LifeOSContext'
 import { cn, diffDays, getTodayISO, getWeekdayName, scoreToGPA40, scoreToGPA43 } from '../../lib/utils'
@@ -8,6 +8,7 @@ import {
   Button,
   Card,
   CustomSelect,
+  DatePicker,
   EmptyState,
   Input,
   Modal,
@@ -16,7 +17,7 @@ import {
   SubTabs,
 } from '../ui/Primitives'
 
-type StudyTab = 'timetable' | 'deadlines' | 'matrix' | 'gpa'
+type StudyTab = 'matrix' | 'cert' | 'timetable' | 'deadlines' | 'gpa'
 
 const REQ_OPTIONS = [
   { value: 'req', label: '必修' },
@@ -34,10 +35,18 @@ export function StudyModule() {
     addGradeRow,
     updateGradeRow,
     deleteGradeRow,
+    addGradResearch,
+    cycleGradResearchStatus,
+    deleteGradResearch,
   } = useLifeOS()
 
   const [tab, setTab] = useState<StudyTab>('matrix')
   const [courseFilter, setCourseFilter] = useState('ALL')
+
+  // Certification exam form
+  const [certName, setCertName] = useState('')
+  const [certDate, setCertDate] = useState('')
+  const [certNotes, setCertNotes] = useState('')
 
   // Add Study Matrix chapter form
   const [mCourse, setMCourse] = useState('')
@@ -66,6 +75,14 @@ export function StudyModule() {
   const [egReq, setEgReq] = useState('req')
 
   const today = getTodayISO()
+
+  const certExams = useMemo(
+    () =>
+      data.gradResearch
+        .filter((g) => g.track === '證照與檢定')
+        .sort((a, b) => (a.target_date || '9999').localeCompare(b.target_date || '9999')),
+    [data.gradResearch]
+  )
 
   const courses = useMemo(
     () => Array.from(new Set(data.studyMatrix.map((r) => r.course))),
@@ -103,8 +120,11 @@ export function StudyModule() {
     const fromTasks = data.tasks
       .filter((t) => t.status !== 'done' && t.due_date)
       .map((t) => ({ id: t.id, title: t.title, date: t.due_date, tag: t.target || '作業', notes: '' }))
-    return [...fromCal, ...fromTasks].sort((a, b) => a.date.localeCompare(b.date))
-  }, [data.calendar, data.tasks])
+    const fromCerts = certExams
+      .filter((c) => c.status !== 'done' && c.target_date)
+      .map((c) => ({ id: c.id, title: c.milestone, date: c.target_date, tag: '證照檢定', notes: c.notes }))
+    return [...fromCal, ...fromTasks, ...fromCerts].sort((a, b) => a.date.localeCompare(b.date))
+  }, [data.calendar, data.tasks, certExams])
 
   const gpaStats = useMemo(() => {
     const totalCredits = data.grades.reduce((s, g) => s + g.credits, 0)
@@ -119,6 +139,21 @@ export function StudyModule() {
       avgScore: sumScore / totalCredits,
     }
   }, [data.grades])
+
+  const handleAddCert = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!certName.trim()) return
+    addGradResearch({
+      track: '證照與檢定',
+      milestone: certName.trim(),
+      target_date: certDate.trim(),
+      status: 'doing',
+      notes: certNotes.trim(),
+    })
+    setCertName('')
+    setCertDate('')
+    setCertNotes('')
+  }
 
   const handleAddMatrix = (e: React.FormEvent) => {
     e.preventDefault()
@@ -151,16 +186,15 @@ export function StudyModule() {
 
   return (
     <div>
-      <PageHeader
-        title="課業與考試"
-      />
+      <PageHeader title="課業與考試" />
 
       <SubTabs
         active={tab}
         onChange={setTab}
         tabs={[
           { id: 'matrix', label: '複習矩陣', count: data.studyMatrix.length },
-          { id: 'timetable', label: '學期週課表' },
+          { id: 'cert', label: '證照檢定', count: certExams.length },
+          { id: 'timetable', label: '週課表' },
           { id: 'deadlines', label: '死線看板', count: deadlines.length },
           { id: 'gpa', label: 'GPA 試算', count: data.grades.length },
         ]}
@@ -316,6 +350,98 @@ export function StudyModule() {
               </Button>
             </form>
           </Card>
+        </div>
+      )}
+
+      {tab === 'cert' && (
+        <div className="space-y-4">
+          <Card>
+            <h2 className="mb-3 flex items-center gap-1.5 text-sm font-semibold">
+              <Award className="h-4 w-4 text-[var(--accent)]" />
+              新增證照／檢定考試
+            </h2>
+            <form onSubmit={handleAddCert} className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+              <Input
+                className="sm:col-span-4"
+                placeholder="證照名稱（例：多益金色、證券商業務員、CFA L1）"
+                value={certName}
+                onChange={(e) => setCertName(e.target.value)}
+                required
+              />
+              <DatePicker className="sm:col-span-3" value={certDate} onChange={setCertDate} placeholder="考試日期" />
+              <Input
+                className="sm:col-span-3"
+                placeholder="目標分數／備註"
+                value={certNotes}
+                onChange={(e) => setCertNotes(e.target.value)}
+              />
+              <Button type="submit" variant="primary" className="sm:col-span-2">
+                <Plus className="h-4 w-4" /> 新增
+              </Button>
+            </form>
+          </Card>
+
+          {certExams.length === 0 ? (
+            <EmptyState text="尚無證照檢定" />
+          ) : (
+            <div className="space-y-2.5">
+              {certExams.map((c) => {
+                const daysLeft = c.target_date ? diffDays(today, c.target_date) : null
+                return (
+                  <Card key={c.id} className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => cycleGradResearchStatus(c.id)}
+                          className="cursor-pointer"
+                          title="點擊切換狀態"
+                        >
+                          <Badge
+                            tone={
+                              c.status === 'done'
+                                ? 'sage'
+                                : c.status === 'doing'
+                                  ? 'accent'
+                                  : 'neutral'
+                            }
+                          >
+                            {c.status === 'done' ? '已通過' : c.status === 'doing' ? '備考中' : '規劃中'}
+                          </Badge>
+                        </button>
+                        <span className="text-sm font-semibold text-[var(--text-primary)]">
+                          {c.milestone}
+                        </span>
+                      </div>
+                      {c.notes && (
+                        <p className="mt-1 text-xs text-[var(--text-secondary)]">{c.notes}</p>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {c.target_date && (
+                        <span className="font-mono-num text-xs text-[var(--text-muted)]">
+                          {c.target_date}
+                        </span>
+                      )}
+                      {daysLeft !== null && c.status !== 'done' && (
+                        <Badge tone={daysLeft <= 14 ? 'rust' : 'amber'}>
+                          {daysLeft >= 0 ? `剩 ${daysLeft} 天` : `已過 ${Math.abs(daysLeft)} 天`}
+                        </Badge>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => deleteGradResearch(c.id)}
+                        className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--rust)]"
+                        aria-label="刪除證照"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </Card>
+                )
+              })}
+            </div>
+          )}
         </div>
       )}
 

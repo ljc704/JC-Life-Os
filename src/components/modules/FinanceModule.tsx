@@ -17,7 +17,6 @@ import {
   Button,
   Card,
   CustomSelect,
-  DatePicker,
   EmptyState,
   Input,
   Modal,
@@ -25,12 +24,42 @@ import {
   SubTabs,
 } from '../ui/Primitives'
 
-type FinanceTab = 'networth' | 'watchlist' | 'dividends'
+type FinanceTab = 'total' | 'securities'
 
 const MARKET_OPTIONS = [
   { value: 'TW', label: '台股 TW' },
   { value: 'US', label: '美股 US' },
 ]
+
+interface HoldingMeta {
+  shares: number
+  price: number
+  note: string
+}
+
+function parseHoldingMeta(item: WatchlistItem): HoldingMeta {
+  try {
+    const parsed = JSON.parse(item.thesis) as Partial<HoldingMeta>
+    if (parsed && typeof parsed === 'object') {
+      return {
+        shares: Number(parsed.shares) || 0,
+        price: Number(parsed.price) || Number(item.target_price) || 0,
+        note: typeof parsed.note === 'string' ? parsed.note : '',
+      }
+    }
+  } catch {
+    // plain text fallback for legacy watchlist items
+  }
+  return {
+    shares: 0,
+    price: Number(item.target_price) || 0,
+    note: item.thesis || '',
+  }
+}
+
+function encodeHoldingMeta(meta: HoldingMeta): string {
+  return JSON.stringify(meta)
+}
 
 export function FinanceModule() {
   const {
@@ -40,48 +69,38 @@ export function FinanceModule() {
     addWatchlistItem,
     updateWatchlistItem,
     deleteWatchlistItem,
-    addDividend,
-    deleteDividend,
   } = useLifeOS()
 
-  const [tab, setTab] = useState<FinanceTab>('networth')
+  const [tab, setTab] = useState<FinanceTab>('total')
   const today = getTodayISO()
 
-  // Net worth input
+  // Total Assets (Net Worth) input
   const [month, setMonth] = useState(today.slice(0, 7))
   const [cash, setCash] = useState('')
   const [twStock, setTwStock] = useState('')
   const [usStock, setUsStock] = useState('')
   const [nwNotes, setNwNotes] = useState('')
 
-  // Watchlist input & edit
-  const [ticker, setTicker] = useState('')
+  // Securities Asset input
   const [market, setMarket] = useState<'TW' | 'US'>('TW')
+  const [ticker, setTicker] = useState('')
   const [name, setName] = useState('')
-  const [targetPrice, setTargetPrice] = useState('')
-  const [thesis, setThesis] = useState('')
+  const [shares, setShares] = useState('')
+  const [price, setPrice] = useState('')
+  const [secNote, setSecNote] = useState('')
 
-  const [editWatch, setEditWatch] = useState<WatchlistItem | null>(null)
-  const [ewMarket, setEwMarket] = useState<'TW' | 'US'>('TW')
-  const [ewTicker, setEwTicker] = useState('')
-  const [ewName, setEwName] = useState('')
-  const [ewTarget, setEwTarget] = useState('')
-  const [ewThesis, setEwThesis] = useState('')
-
-  // Dividend input
-  const [divDate, setDivDate] = useState(today)
-  const [divMarket, setDivMarket] = useState<'TW' | 'US'>('TW')
-  const [divTicker, setDivTicker] = useState('')
-  const [divName, setDivName] = useState('')
-  const [divAmount, setDivAmount] = useState('')
+  // Edit Securities modal
+  const [editItem, setEditItem] = useState<WatchlistItem | null>(null)
+  const [edMarket, setEdMarket] = useState<'TW' | 'US'>('TW')
+  const [edTicker, setEdTicker] = useState('')
+  const [edName, setEdName] = useState('')
+  const [edShares, setEdShares] = useState('')
+  const [edPrice, setEdPrice] = useState('')
+  const [edNote, setEdNote] = useState('')
 
   const sortedNetWorth = useMemo(
     () => [...data.netWorth].sort((a, b) => a.month.localeCompare(b.month)),
     [data.netWorth]
-  )
-  const sortedDividends = useMemo(
-    () => [...data.dividends].sort((a, b) => b.date.localeCompare(a.date)),
-    [data.dividends]
   )
 
   const latest = sortedNetWorth[sortedNetWorth.length - 1]
@@ -92,7 +111,22 @@ export function FinanceModule() {
   const twPct = latest ? Math.round((latest.tw_stock / Math.max(1, latest.total)) * 100) : 0
   const usPct = latest ? Math.max(0, 100 - cashPct - twPct) : 0
 
-  const totalDividends = sortedDividends.reduce((s, d) => s + d.amount_twd, 0)
+  const holdings = useMemo(
+    () =>
+      data.watchlist.map((item) => {
+        const meta = parseHoldingMeta(item)
+        const value = meta.shares * meta.price
+        return { ...item, ...meta, value }
+      }),
+    [data.watchlist]
+  )
+
+  const twHoldingsTotal = holdings
+    .filter((h) => h.market === 'TW')
+    .reduce((s, h) => s + h.value, 0)
+  const usHoldingsTotal = holdings
+    .filter((h) => h.market === 'US')
+    .reduce((s, h) => s + h.value, 0)
 
   const handleAddNetWorth = (e: React.FormEvent) => {
     e.preventDefault()
@@ -114,65 +148,54 @@ export function FinanceModule() {
     setNwNotes('')
   }
 
-  const handleAddWatch = (e: React.FormEvent) => {
+  const handleAddHolding = (e: React.FormEvent) => {
     e.preventDefault()
     if (!ticker.trim() || !name.trim()) return
+    const sh = Number(shares) || 0
+    const pr = Number(price) || 0
     addWatchlistItem({
       ticker: ticker.trim().toUpperCase(),
       market,
       name: name.trim(),
-      target_price: targetPrice.trim() || '持續觀察',
-      thesis: thesis.trim(),
+      target_price: pr ? String(pr) : '',
+      thesis: encodeHoldingMeta({ shares: sh, price: pr, note: secNote.trim() }),
     })
     setTicker('')
     setName('')
-    setTargetPrice('')
-    setThesis('')
-  }
-
-  const handleAddDividend = (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!divTicker.trim() || !divAmount) return
-    addDividend({
-      date: divDate || today,
-      market: divMarket,
-      ticker: divTicker.trim().toUpperCase(),
-      name: divName.trim() || divTicker.trim().toUpperCase(),
-      amount_twd: Number(divAmount) || 0,
-    })
-    setDivTicker('')
-    setDivName('')
-    setDivAmount('')
+    setShares('')
+    setPrice('')
+    setSecNote('')
   }
 
   return (
     <div>
-      <PageHeader
-        title="財務與資產"
-      />
+      <PageHeader title="財務與資產" />
 
       <SubTabs
         active={tab}
         onChange={setTab}
         tabs={[
-          { id: 'networth', label: '個人淨值趨勢', count: data.netWorth.length },
-          { id: 'watchlist', label: '持股與觀察清單', count: data.watchlist.length },
-          { id: 'dividends', label: '股息紀錄', count: data.dividends.length },
+          { id: 'total', label: '總資產', count: sortedNetWorth.length },
+          { id: 'securities', label: '證券資產', count: holdings.length },
         ]}
       />
 
-      {tab === 'networth' && (
+      {tab === 'total' && (
         <div className="space-y-4">
           {latest ? (
             <>
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                 <Card>
-                  <div className="text-xs text-[var(--text-muted)]">最新總淨值（{latest.month}）</div>
-                  <div className="font-mono-num mt-1 text-xl font-bold text-[var(--accent)]">
+                  <div className="text-xs text-[var(--text-muted)]">總資產（{latest.month}）</div>
+                  <div className="font-mono-num mt-1 text-xl font-bold text-[var(--text-primary)]">
                     {formatCurrencyTWD(latest.total)}
                   </div>
                   {prev && (
-                    <div className="font-mono-num mt-1 text-xs text-[var(--sage)]">
+                    <div
+                      className={`font-mono-num mt-1 text-xs font-medium ${
+                        momDelta >= 0 ? 'text-[var(--sage)]' : 'text-[var(--rust)]'
+                      }`}
+                    >
                       較上月 {momDelta >= 0 ? '+' : ''}
                       {formatCurrencyTWD(momDelta)}
                     </div>
@@ -180,72 +203,64 @@ export function FinanceModule() {
                 </Card>
                 <Card>
                   <div className="text-xs text-[var(--text-muted)]">現金（{cashPct}%）</div>
-                  <div className="font-mono-num mt-1 text-xl font-semibold">
+                  <div className="font-mono-num mt-1 text-lg font-semibold">
                     {formatCurrencyTWD(latest.cash)}
                   </div>
                 </Card>
                 <Card>
-                  <div className="text-xs text-[var(--text-muted)]">台股部位（{twPct}%）</div>
-                  <div className="font-mono-num mt-1 text-xl font-semibold text-[var(--sage)]">
+                  <div className="text-xs text-[var(--text-muted)]">台股證券（{twPct}%）</div>
+                  <div className="font-mono-num mt-1 text-lg font-semibold text-[var(--sage)]">
                     {formatCurrencyTWD(latest.tw_stock)}
                   </div>
                 </Card>
                 <Card>
-                  <div className="text-xs text-[var(--text-muted)]">美股部位（{usPct}%）</div>
-                  <div className="font-mono-num mt-1 text-xl font-semibold text-[var(--slate)]">
+                  <div className="text-xs text-[var(--text-muted)]">美股證券（{usPct}%）</div>
+                  <div className="font-mono-num mt-1 text-lg font-semibold text-[var(--slate)]">
                     {formatCurrencyTWD(latest.us_stock)}
                   </div>
                 </Card>
               </div>
 
               <Card>
-                <div className="mb-2 flex items-center justify-between text-xs">
-                  <span className="font-semibold">資產配置比例</span>
-                  <span className="font-mono-num text-[var(--text-muted)]">
-                    現金 {cashPct}% · 台股 {twPct}% · 美股 {usPct}%
-                  </span>
-                </div>
-                <div className="flex h-3 w-full overflow-hidden rounded-full bg-[var(--bg-surface-2)]">
-                  <div style={{ width: `${cashPct}%`, backgroundColor: 'var(--amber)' }} />
-                  <div style={{ width: `${twPct}%`, backgroundColor: 'var(--sage)' }} />
-                  <div style={{ width: `${usPct}%`, backgroundColor: 'var(--slate)' }} />
-                </div>
-              </Card>
-
-              <Card>
-                <h2 className="mb-4 text-sm font-semibold">月度淨值成長趨勢圖（新台幣）</h2>
-                <div className="h-72 w-full">
+                <h2 className="mb-4 text-sm font-semibold">月度總資產趨勢（TWD）</h2>
+                <div className="h-64 w-full">
                   <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={data.netWorth} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+                    <AreaChart data={sortedNetWorth} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" />
                       <XAxis dataKey="month" tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
                       <YAxis
                         tick={{ fontSize: 11, fill: 'var(--text-muted)' }}
-                        tickFormatter={(v) => `${Math.round(Number(v) / 10000)}萬`}
+                        tickFormatter={(v) => `${Math.round(v / 10000)}萬`}
                       />
                       <Tooltip
+                        formatter={(val) => formatCurrencyTWD(Number(val))}
                         contentStyle={{
                           backgroundColor: 'var(--bg-surface)',
                           border: '1px solid var(--border-subtle)',
                           borderRadius: '12px',
                           fontSize: '12px',
                         }}
-                        formatter={(value) => formatCurrencyTWD(Number(value))}
                       />
-                      <Area type="monotone" dataKey="cash" name="現金" stackId="1" stroke="#A37230" fill="#A37230" fillOpacity={0.35} />
-                      <Area type="monotone" dataKey="tw_stock" name="台股" stackId="1" stroke="#4A6F5A" fill="#4A6F5A" fillOpacity={0.42} />
-                      <Area type="monotone" dataKey="us_stock" name="美股" stackId="1" stroke="#496675" fill="#496675" fillOpacity={0.45} />
+                      <Area
+                        type="monotone"
+                        dataKey="total"
+                        name="總資產"
+                        stroke="#8A5A3B"
+                        fill="#8A5A3B"
+                        fillOpacity={0.14}
+                        strokeWidth={2}
+                      />
                     </AreaChart>
                   </ResponsiveContainer>
                 </div>
               </Card>
             </>
           ) : (
-            <EmptyState text="尚無淨值紀錄" />
+            <EmptyState text="尚無總資產紀錄" />
           )}
 
           <Card>
-            <h3 className="mb-3 text-sm font-semibold">新增或更新月份淨值快照（輸入相同月份即覆寫修改）</h3>
+            <h3 className="mb-3 text-sm font-semibold">新增／更新月結資產</h3>
             <form onSubmit={handleAddNetWorth} className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
               <Input className="sm:col-span-2" value={month} onChange={(e) => setMonth(e.target.value)} placeholder="YYYY-MM" required />
               <Input className="sm:col-span-2" type="number" value={cash} onChange={(e) => setCash(e.target.value)} placeholder="現金 (TWD)" />
@@ -253,7 +268,7 @@ export function FinanceModule() {
               <Input className="sm:col-span-2" type="number" value={usStock} onChange={(e) => setUsStock(e.target.value)} placeholder="美股 (TWD)" />
               <Input className="sm:col-span-2" value={nwNotes} onChange={(e) => setNwNotes(e.target.value)} placeholder="備註" />
               <Button type="submit" variant="primary" className="sm:col-span-2">
-                <Plus className="h-4 w-4" /> 儲存月結
+                <Plus className="h-4 w-4" /> 儲存
               </Button>
             </form>
 
@@ -267,33 +282,17 @@ export function FinanceModule() {
                         總計 {formatCurrencyTWD(row.total)}
                       </span>
                       <span className="text-[var(--text-muted)]">
-                        現金 {row.cash.toLocaleString()} / 台股 {row.tw_stock.toLocaleString()} / 美股 {row.us_stock.toLocaleString()}
+                        現金 {formatCurrencyTWD(row.cash)} · 台股 {formatCurrencyTWD(row.tw_stock)} · 美股 {formatCurrencyTWD(row.us_stock)}
                       </span>
                     </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMonth(row.month)
-                          setCash(String(row.cash))
-                          setTwStock(String(row.tw_stock))
-                          setUsStock(String(row.us_stock))
-                          setNwNotes(row.notes)
-                        }}
-                        className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--accent)]"
-                        aria-label="載入修改"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => deleteNetWorthRow(row.month)}
-                        className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--rust)]"
-                        aria-label="刪除月份"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => deleteNetWorthRow(row.month)}
+                      className="cursor-pointer p-1 text-[var(--text-muted)] hover:text-[var(--rust)]"
+                      aria-label="刪除月結"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 ))}
               </div>
@@ -302,68 +301,98 @@ export function FinanceModule() {
         </div>
       )}
 
-      {tab === 'watchlist' && (
+      {tab === 'securities' && (
         <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <Card>
+              <div className="text-xs text-[var(--text-muted)]">台股估算市值</div>
+              <div className="font-mono-num mt-1 text-xl font-bold text-[var(--sage)]">
+                {formatCurrencyTWD(twHoldingsTotal)}
+              </div>
+            </Card>
+            <Card>
+              <div className="text-xs text-[var(--text-muted)]">美股估算市值</div>
+              <div className="font-mono-num mt-1 text-xl font-bold text-[var(--slate)]">
+                US${usHoldingsTotal.toLocaleString('en-US', { maximumFractionDigits: 2 })}
+              </div>
+            </Card>
+            <Card>
+              <div className="text-xs text-[var(--text-muted)]">持有標的</div>
+              <div className="font-mono-num mt-1 text-xl font-bold text-[var(--text-primary)]">
+                {holdings.length} 檔
+              </div>
+            </Card>
+          </div>
+
           <Card>
-            <form onSubmit={handleAddWatch} className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+            <h3 className="mb-3 text-sm font-semibold">新增證券持股</h3>
+            <form onSubmit={handleAddHolding} className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
               <CustomSelect
                 className="sm:col-span-2"
                 value={market}
                 onChange={(v) => setMarket(v as 'TW' | 'US')}
                 options={MARKET_OPTIONS}
               />
-              <Input className="sm:col-span-2" placeholder="代號 (2330 / VOO)" value={ticker} onChange={(e) => setTicker(e.target.value)} required />
-              <Input className="sm:col-span-3" placeholder="標的名稱" value={name} onChange={(e) => setName(e.target.value)} required />
-              <Input className="sm:col-span-2" placeholder="觀察價位／紀律" value={targetPrice} onChange={(e) => setTargetPrice(e.target.value)} />
-              <Input className="sm:col-span-2" placeholder="投資論點筆記" value={thesis} onChange={(e) => setThesis(e.target.value)} />
-              <Button type="submit" variant="primary" className="sm:col-span-1">
-                <Plus className="h-4 w-4" />
+              <Input className="sm:col-span-2" placeholder="代碼（0050 / NVDA）" value={ticker} onChange={(e) => setTicker(e.target.value)} required />
+              <Input className="sm:col-span-2" placeholder="名稱" value={name} onChange={(e) => setName(e.target.value)} required />
+              <Input className="sm:col-span-2" type="number" step="any" placeholder="股數" value={shares} onChange={(e) => setShares(e.target.value)} />
+              <Input className="sm:col-span-2" type="number" step="any" placeholder="現價／均價" value={price} onChange={(e) => setPrice(e.target.value)} />
+              <Button type="submit" variant="primary" className="sm:col-span-2">
+                <Plus className="h-4 w-4" /> 加入
               </Button>
             </form>
           </Card>
 
-          {data.watchlist.length === 0 ? (
-            <EmptyState text="尚無觀察清單" />
+          {holdings.length === 0 ? (
+            <EmptyState text="尚無證券持股" />
           ) : (
             <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-              {data.watchlist.map((w) => (
-                <Card key={w.id}>
-                  <div className="flex items-center justify-between gap-2">
+              {holdings.map((h) => (
+                <Card key={h.id} hover>
+                  <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <Badge tone={w.market === 'TW' ? 'sage' : 'slate'}>{w.market}</Badge>
-                      <span className="font-mono-num text-sm font-bold">{w.ticker}</span>
-                      <span className="text-sm font-medium">{w.name}</span>
+                      <Badge tone={h.market === 'TW' ? 'sage' : 'slate'}>{h.market}</Badge>
+                      <span className="font-mono-num text-sm font-bold">{h.ticker}</span>
+                      <span className="text-sm font-medium">{h.name}</span>
                     </div>
                     <div className="flex items-center gap-1">
-                      <Badge tone="accent">{w.target_price}</Badge>
                       <button
                         type="button"
                         onClick={() => {
-                          setEditWatch(w)
-                          setEwMarket(w.market)
-                          setEwTicker(w.ticker)
-                          setEwName(w.name)
-                          setEwTarget(w.target_price)
-                          setEwThesis(w.thesis)
+                          setEditItem(h)
+                          setEdMarket(h.market)
+                          setEdTicker(h.ticker)
+                          setEdName(h.name)
+                          setEdShares(h.shares ? String(h.shares) : '')
+                          setEdPrice(h.price ? String(h.price) : '')
+                          setEdNote(h.note)
                         }}
                         className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--accent)]"
-                        aria-label="編輯觀察標的"
+                        aria-label="編輯持股"
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
                       <button
                         type="button"
-                        onClick={() => deleteWatchlistItem(w.id)}
+                        onClick={() => deleteWatchlistItem(h.id)}
                         className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--rust)]"
-                        aria-label="刪除觀察標的"
+                        aria-label="刪除持股"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
-                  <p className="mt-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
-                    {w.thesis || '尚未撰寫觀察論點'}
-                  </p>
+                  <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5 text-xs">
+                    <span className="font-mono-num text-[var(--text-secondary)]">
+                      {h.shares} 股 × {h.price}
+                    </span>
+                    <span className="font-mono-num text-sm font-semibold text-[var(--accent)]">
+                      {h.market === 'TW'
+                        ? formatCurrencyTWD(h.value)
+                        : `US$${h.value.toLocaleString('en-US', { maximumFractionDigits: 2 })}`}
+                    </span>
+                  </div>
+                  {h.note && <p className="mt-1.5 text-xs text-[var(--text-muted)]">{h.note}</p>}
                 </Card>
               ))}
             </div>
@@ -371,94 +400,41 @@ export function FinanceModule() {
         </div>
       )}
 
-      {tab === 'dividends' && (
-        <div className="space-y-4">
-          <Card>
-            <h3 className="mb-3 text-sm font-semibold">新增股息入帳紀錄</h3>
-            <form onSubmit={handleAddDividend} className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
-              <DatePicker className="sm:col-span-2" value={divDate} onChange={setDivDate} />
-              <CustomSelect
-                className="sm:col-span-2"
-                value={divMarket}
-                onChange={(v) => setDivMarket(v as 'TW' | 'US')}
-                options={MARKET_OPTIONS}
-              />
-              <Input className="sm:col-span-2" placeholder="代號 (0050)" value={divTicker} onChange={(e) => setDivTicker(e.target.value)} required />
-              <Input className="sm:col-span-3" placeholder="標的名稱" value={divName} onChange={(e) => setDivName(e.target.value)} />
-              <Input className="sm:col-span-2" type="number" placeholder="入帳金額 (TWD)" value={divAmount} onChange={(e) => setDivAmount(e.target.value)} required />
-              <Button type="submit" variant="primary" className="sm:col-span-1">
-                <Plus className="h-4 w-4" />
-              </Button>
-            </form>
-          </Card>
-
-          <Card>
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-sm font-semibold">股息入帳紀錄</h2>
-              <Badge tone="sage">累計 {formatCurrencyTWD(totalDividends)}</Badge>
-            </div>
-            {sortedDividends.length === 0 ? (
-              <EmptyState text="尚無股息紀錄" />
-            ) : (
-              <div className="divide-y divide-[var(--border-subtle)]">
-                {sortedDividends.map((d) => (
-                  <div key={d.id} className="flex items-center justify-between py-3 text-sm">
-                    <div className="flex items-center gap-2.5">
-                      <span className="font-mono-num text-xs text-[var(--text-muted)]">{d.date}</span>
-                      <Badge tone={d.market === 'TW' ? 'sage' : 'slate'}>{d.ticker}</Badge>
-                      <span className="font-medium">{d.name}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono-num font-semibold text-[var(--sage)]">
-                        +{formatCurrencyTWD(d.amount_twd)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => deleteDividend(d.id)}
-                        className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--rust)]"
-                        aria-label="刪除股息紀錄"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </Card>
-        </div>
-      )}
-
-      <Modal open={Boolean(editWatch)} title="編輯觀察標的" onClose={() => setEditWatch(null)}>
+      <Modal open={Boolean(editItem)} title="編輯證券持股" onClose={() => setEditItem(null)}>
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            if (!editWatch) return
-            updateWatchlistItem(editWatch.id, {
-              market: ewMarket,
-              ticker: ewTicker.trim().toUpperCase(),
-              name: ewName.trim(),
-              target_price: ewTarget.trim(),
-              thesis: ewThesis.trim(),
+            if (!editItem) return
+            const sh = Number(edShares) || 0
+            const pr = Number(edPrice) || 0
+            updateWatchlistItem(editItem.id, {
+              market: edMarket,
+              ticker: edTicker.trim().toUpperCase(),
+              name: edName.trim(),
+              target_price: pr ? String(pr) : '',
+              thesis: encodeHoldingMeta({ shares: sh, price: pr, note: edNote.trim() }),
             })
-            setEditWatch(null)
+            setEditItem(null)
           }}
           className="space-y-3"
         >
-          <div className="grid grid-cols-2 gap-3">
-            <CustomSelect
-              value={ewMarket}
-              onChange={(v) => setEwMarket(v as 'TW' | 'US')}
-              options={MARKET_OPTIONS}
-            />
-            <Input placeholder="代號" value={ewTicker} onChange={(e) => setEwTicker(e.target.value)} required />
+          <div className="grid grid-cols-2 gap-2.5">
+            <CustomSelect value={edMarket} onChange={(v) => setEdMarket(v as 'TW' | 'US')} options={MARKET_OPTIONS} />
+            <Input value={edTicker} onChange={(e) => setEdTicker(e.target.value)} placeholder="代碼" required />
           </div>
-          <Input placeholder="標的名稱" value={ewName} onChange={(e) => setEwName(e.target.value)} required />
-          <Input placeholder="觀察價位／紀律" value={ewTarget} onChange={(e) => setEwTarget(e.target.value)} />
-          <Input placeholder="投資論點" value={ewThesis} onChange={(e) => setEwThesis(e.target.value)} />
+          <Input value={edName} onChange={(e) => setEdName(e.target.value)} placeholder="名稱" required />
+          <div className="grid grid-cols-2 gap-2.5">
+            <Input type="number" step="any" value={edShares} onChange={(e) => setEdShares(e.target.value)} placeholder="股數" />
+            <Input type="number" step="any" value={edPrice} onChange={(e) => setEdPrice(e.target.value)} placeholder="現價／均價" />
+          </div>
+          <Input value={edNote} onChange={(e) => setEdNote(e.target.value)} placeholder="備註（選填）" />
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" onClick={() => setEditWatch(null)}>取消</Button>
-            <Button type="submit" variant="primary">儲存</Button>
+            <Button type="button" onClick={() => setEditItem(null)}>
+              取消
+            </Button>
+            <Button type="submit" variant="primary">
+              儲存
+            </Button>
           </div>
         </form>
       </Modal>

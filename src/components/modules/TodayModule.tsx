@@ -2,11 +2,9 @@ import {
   ArrowRight,
   BookOpen,
   Calendar,
-  Check,
   CheckCircle2,
   Circle,
   Clock,
-  Flame,
   Inbox,
   Plus,
   Quote,
@@ -16,8 +14,7 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { useLifeOS } from '../../context/LifeOSContext'
-import { cn, diffDays, getTodayISO, getTodayWeekday, getWeekdayName, isOverdue } from '../../lib/utils'
-import { calcHabitStreak } from '../ui/HabitHeatmap'
+import { diffDays, getTodayISO, getTodayWeekday, getWeekdayName, isOverdue } from '../../lib/utils'
 import { Badge, Button, Card, Input, PageHeader, ProgressBar } from '../ui/Primitives'
 
 export function TodayModule() {
@@ -28,15 +25,11 @@ export function TodayModule() {
     updateTaskStatus,
     updateBookProgress,
     syncGeminiZone,
-    addHabit,
-    toggleHabitLog,
   } = useLifeOS()
 
   const today = getTodayISO()
   const weekday = getTodayWeekday()
   const [quickInbox, setQuickInbox] = useState('')
-  const [quickHabit, setQuickHabit] = useState('')
-  const [showAddHabit, setShowAddHabit] = useState(false)
   const [quoteIdx, setQuoteIdx] = useState(0)
 
   const pinnedCounters = data.counters.filter((c) => c.pinned)
@@ -46,12 +39,6 @@ export function TodayModule() {
   const doneToday = data.tasks.filter((t) => t.status === 'done' && t.completed_at === today).length
   const readingBooks = data.books.filter((b) => b.status === 'reading')
   const pendingGemini = data.geminiZone.filter((g) => g.status === 'pending').length
-
-  const activeHabits = data.habits.filter((h) => h.active)
-  const todayHabitDoneSet = new Set(
-    data.habitLogs.filter((l) => l.date === today && l.done).map((l) => l.habit_id)
-  )
-  const habitDoneCount = activeHabits.filter((h) => todayHabitDoneSet.has(h.id)).length
 
   const todayClasses = data.scheduleBase
     .filter((s) => s.day_of_week === weekday)
@@ -82,14 +69,6 @@ export function TodayModule() {
     if (!quickInbox.trim()) return
     addTask(quickInbox, 'inbox')
     setQuickInbox('')
-  }
-
-  const handleQuickAddHabit = (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!quickHabit.trim()) return
-    addHabit(quickHabit.trim())
-    setQuickHabit('')
-    setShowAddHabit(false)
   }
 
   return (
@@ -218,96 +197,6 @@ export function TodayModule() {
           )}
         </Card>
       </section>
-
-      {/* Feature A: Daily Micro-Habits Quick Check-in */}
-      <Card>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Flame className="h-4 w-4 text-[var(--sage)]" />
-            <h2 className="text-sm font-semibold text-[var(--text-primary)]">每日微習慣打卡</h2>
-            {activeHabits.length > 0 && (
-              <Badge tone={habitDoneCount === activeHabits.length ? 'sage' : 'neutral'}>
-                {habitDoneCount} / {activeHabits.length}
-              </Badge>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowAddHabit((s) => !s)}
-              className="cursor-pointer rounded-lg px-2 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
-            >
-              + 新增習慣
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveModule('counters')}
-              className="flex cursor-pointer items-center gap-1 text-xs text-[var(--text-muted)] hover:text-[var(--accent)]"
-            >
-              年度熱力圖 <ArrowRight className="h-3 w-3" />
-            </button>
-          </div>
-        </div>
-
-        {showAddHabit && (
-          <form onSubmit={handleQuickAddHabit} className="mt-3 flex gap-2">
-            <Input
-              value={quickHabit}
-              onChange={(e) => setQuickHabit(e.target.value)}
-              placeholder="例：讀書 2 小時、寫程式、看財經新聞、早睡…"
-              autoFocus
-            />
-            <Button type="submit" variant="primary" size="sm" className="shrink-0">
-              加入
-            </Button>
-          </form>
-        )}
-
-        {activeHabits.length === 0 ? (
-          <p className="mt-3 text-xs text-[var(--text-muted)]">
-            尚未建立每日微習慣。點右上角「+ 新增習慣」，每天一鍵打卡就能自動累積 GitHub 風格年度熱力圖！
-          </p>
-        ) : (
-          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {activeHabits.map((hb) => {
-              const done = todayHabitDoneSet.has(hb.id)
-              const streak = calcHabitStreak(hb.id, data.habitLogs, today)
-              return (
-                <button
-                  key={hb.id}
-                  type="button"
-                  onClick={() => toggleHabitLog(hb.id, today)}
-                  className={cn(
-                    'flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-all',
-                    done
-                      ? 'border-[var(--sage)]/50 bg-[var(--sage-soft)] text-[var(--text-primary)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 text-[var(--text-primary)] hover:border-[var(--border-strong)]'
-                  )}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span
-                      className={cn(
-                        'flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors',
-                        done
-                          ? 'border-[var(--sage)] bg-[var(--sage)] text-[var(--accent-fg)]'
-                          : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-transparent'
-                      )}
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                    </span>
-                    <span className={cn('truncate text-sm font-medium', done && 'text-[var(--sage)]')}>
-                      {hb.title}
-                    </span>
-                  </span>
-                  <span className="font-mono-num shrink-0 text-[11px] text-[var(--text-muted)]">
-                    {streak > 0 ? `${streak}天` : '0天'}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        )}
-      </Card>
 
       {/* Main Two Columns: Agenda & Q1 Focus */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">

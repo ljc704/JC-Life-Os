@@ -2,13 +2,12 @@ export type ModuleId =
   | 'today'
   | 'calendar'
   | 'tasks'
-  | 'projects'
+  | 'notes'
   | 'study'
   | 'research'
   | 'reading'
   | 'news'
   | 'finance'
-  | 'quant'
   | 'counters'
   | 'sports'
   | 'life'
@@ -195,10 +194,10 @@ export interface DividendItem {
   amount_twd: number
 }
 
-// 15_Quant_Dev
+// 15_Quant_Dev (reused for Notes & Ideas)
 export interface QuantDevItem {
   id: string
-  area: '策略開發' | '個人工具' | '程式碼片段'
+  area: '想法' | '生活' | '學習' | '待查' | '策略開發' | '個人工具' | '程式碼片段'
   title: string
   status: '構想' | '回測中' | '運行中' | '已歸檔'
   log_notes: string
@@ -219,10 +218,19 @@ export interface CounterItem {
 // 17_Sports_Life
 export interface SportsLifeItem {
   id: string
-  domain: '練球賽程' | '體能跑步' | '身體狀態' | '機車保養' | '打包清單' | '交通時刻'
+  domain:
+    | '排球練球'
+    | '排球心得'
+    | '火車搭車'
+    | '練球賽程'
+    | '體能跑步'
+    | '身體狀態'
+    | '機車保養'
+    | '打包清單'
+    | '交通時刻'
   title: string
   value_or_date: string
-  status: string // e.g. 'done' | 'todo' | 'alert' | 'ok' | 'out' | 'home'
+  status: string
   notes: string
 }
 

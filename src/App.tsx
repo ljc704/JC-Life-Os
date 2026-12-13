@@ -1,7 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { AppShell } from './components/layout/AppShell'
 import { LockScreen } from './components/layout/LockScreen'
-import { LoFiProvider } from './components/layout/LoFiPlayer'
 import { TodayModule } from './components/modules/TodayModule'
 import { LifeOSProvider, useLifeOS } from './context/LifeOSContext'
 import { isSessionUnlocked, lockSession, setSitePasswordHash } from './lib/auth'
@@ -13,8 +12,8 @@ const CalendarModule = lazy(() =>
 const TasksModule = lazy(() =>
   import('./components/modules/TasksModule').then((m) => ({ default: m.TasksModule }))
 )
-const ProjectsModule = lazy(() =>
-  import('./components/modules/ProjectsModule').then((m) => ({ default: m.ProjectsModule }))
+const NotesModule = lazy(() =>
+  import('./components/modules/NotesModule').then((m) => ({ default: m.NotesModule }))
 )
 const StudyModule = lazy(() =>
   import('./components/modules/StudyModule').then((m) => ({ default: m.StudyModule }))
@@ -30,9 +29,6 @@ const NewsModule = lazy(() =>
 )
 const FinanceModule = lazy(() =>
   import('./components/modules/FinanceModule').then((m) => ({ default: m.FinanceModule }))
-)
-const QuantModule = lazy(() =>
-  import('./components/modules/QuantModule').then((m) => ({ default: m.QuantModule }))
 )
 const CountersModule = lazy(() =>
   import('./components/modules/CountersModule').then((m) => ({ default: m.CountersModule }))
@@ -70,13 +66,12 @@ function ActiveModuleView() {
     <Suspense fallback={<ModuleFallback />}>
       {activeModule === 'calendar' && <CalendarModule />}
       {activeModule === 'tasks' && <TasksModule />}
-      {activeModule === 'projects' && <ProjectsModule />}
+      {activeModule === 'notes' && <NotesModule />}
       {activeModule === 'study' && <StudyModule />}
       {activeModule === 'research' && <ResearchModule />}
       {activeModule === 'reading' && <ReadingModule />}
       {activeModule === 'news' && <NewsModule />}
       {activeModule === 'finance' && <FinanceModule />}
-      {activeModule === 'quant' && <QuantModule />}
       {activeModule === 'counters' && <CountersModule />}
       {activeModule === 'sports' && <SportsModule />}
       {activeModule === 'life' && <LifeModule />}
@@ -123,11 +118,9 @@ export default function App() {
   return (
     <LifeOSProvider>
       {unlocked ? (
-        <LoFiProvider>
-          <AppShell onLock={handleLock}>
-            <ActiveModuleView />
-          </AppShell>
-        </LoFiProvider>
+        <AppShell onLock={handleLock}>
+          <ActiveModuleView />
+        </AppShell>
       ) : (
         <LockScreen key={pairVersion} onUnlocked={() => setUnlocked(true)} />
       )}

@@ -119,19 +119,19 @@ export function CalendarModule() {
         category: ev.category,
       })
     })
-    data.projects.forEach((p) => {
-      if (p.end_date && p.status !== 'done') {
-        push(p.end_date, {
-          id: `dl_${p.id}`,
-          title: `[截止] ${p.title}`,
-          time: '全天',
-          category: '專案',
+    data.gradResearch.forEach((g) => {
+      if (g.track === '證照與檢定' && g.target_date && g.status !== 'done') {
+        push(g.target_date, {
+          id: `cert_${g.id}`,
+          title: `[證照] ${g.milestone}`,
+          time: '考試',
+          category: '考試',
           isDeadline: true,
         })
       }
     })
     return map
-  }, [data.calendar, data.projects])
+  }, [data.calendar, data.gradResearch])
 
   const scheduleByWeekday = useMemo(() => {
     const map = new Map<number, ScheduleBaseSlot[]>()
@@ -264,8 +264,8 @@ export function CalendarModule() {
   const selectedDayEvents = data.calendar
     .filter((c) => c.date === selectedDate)
     .sort((a, b) => a.start_time.localeCompare(b.start_time))
-  const selectedDayDeadlines = data.projects.filter(
-    (p) => p.end_date === selectedDate && p.status !== 'done'
+  const selectedDayCerts = data.gradResearch.filter(
+    (g) => g.track === '證照與檢定' && g.target_date === selectedDate && g.status !== 'done'
   )
   const selectedDayClasses = scheduleByWeekday.get(getWeekdayForISO(selectedDate)) || []
   const hasWeekendSlots = data.scheduleBase.some((s) => s.day_of_week === 6 || s.day_of_week === 7)
@@ -300,10 +300,10 @@ export function CalendarModule() {
       />
 
       {tab === 'month' && (
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-          {/* Refined Stationery Calendar Grid */}
-          <Card className="p-0 overflow-hidden xl:col-span-8">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/40 px-4 py-3.5 sm:px-5">
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+          {/* Balanced Stationery Calendar Grid */}
+          <Card className="overflow-hidden p-0 lg:col-span-8">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/40 px-4 py-3 sm:px-5">
               <div className="flex items-baseline gap-2">
                 <h2 className="font-serif-editorial text-lg font-semibold tracking-tight text-[var(--text-primary)]">
                   {viewYear} 年 {viewMonth + 1} 月
@@ -324,7 +324,7 @@ export function CalendarModule() {
                     setSelectedDate(today)
                   }}
                 >
-                  回到今天
+                  今天
                 </Button>
                 <Button size="sm" onClick={() => changeMonth(1)} aria-label="下個月">
                   <ChevronRight className="h-4 w-4" />
@@ -337,15 +337,15 @@ export function CalendarModule() {
               {['週日', '週一', '週二', '週三', '週四', '週五', '週六'].map((w, idx) => (
                 <div
                   key={w}
-                  className={cn('py-2.5', (idx === 0 || idx === 6) && 'text-[var(--accent)]/80')}
+                  className={cn('py-2', (idx === 0 || idx === 6) && 'text-[var(--accent)]/80')}
                 >
                   {w}
                 </div>
               ))}
             </div>
 
-            {/* Day Grid */}
-            <div className="grid grid-cols-7 divide-x divide-y divide-[var(--border-subtle)]/70">
+            {/* Uniform Fixed-Height Day Grid */}
+            <div className="grid grid-cols-7 gap-px bg-[var(--border-subtle)]/65">
               {monthDays.map((iso, idx) => {
                 const isWeekend = idx % 7 === 0 || idx % 7 === 6
                 if (!iso) {
@@ -353,8 +353,8 @@ export function CalendarModule() {
                     <div
                       key={`empty-${idx}`}
                       className={cn(
-                        'min-h-[76px] sm:min-h-[96px]',
-                        isWeekend ? 'bg-[var(--bg-surface-2)]/30' : 'bg-[var(--bg-canvas)]/25'
+                        'h-[64px] sm:h-[86px] lg:h-[90px]',
+                        isWeekend ? 'bg-[var(--bg-surface-2)]/40' : 'bg-[var(--bg-canvas)]/45'
                       )}
                     />
                   )
@@ -378,15 +378,15 @@ export function CalendarModule() {
                     type="button"
                     onClick={() => setSelectedDate(iso)}
                     className={cn(
-                      'group flex min-h-[76px] cursor-pointer flex-col items-start p-1.5 text-left transition-colors sm:min-h-[96px] sm:p-2',
+                      'group flex h-[64px] cursor-pointer flex-col items-start overflow-hidden p-1.5 text-left transition-colors sm:h-[86px] sm:p-2 lg:h-[90px]',
                       isSelected
                         ? 'bg-[var(--accent-soft)] ring-1 ring-inset ring-[var(--accent)]'
                         : isWeekend
-                          ? 'bg-[var(--bg-surface-2)]/25 hover:bg-[var(--bg-surface-2)]/60'
+                          ? 'bg-[var(--bg-surface-2)]/30 hover:bg-[var(--bg-surface-2)]/70'
                           : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-canvas)]'
                     )}
                   >
-                    <div className="flex w-full items-center justify-between">
+                    <div className="flex w-full shrink-0 items-center justify-between">
                       <span
                         className={cn(
                           'font-mono-num flex h-6 w-6 items-center justify-center rounded-full text-xs',
@@ -414,11 +414,11 @@ export function CalendarModule() {
                       )}
                     </div>
 
-                    <div className="mt-1.5 hidden w-full space-y-1 overflow-hidden sm:block">
+                    <div className="mt-1 hidden w-full min-w-0 flex-1 space-y-0.5 overflow-hidden sm:block">
                       {dayItems.slice(0, 2).map((ev) => (
                         <div
                           key={ev.id}
-                          className="flex items-center gap-1 truncate rounded-md bg-[var(--bg-canvas)]/90 px-1.5 py-0.5 text-[11px] leading-tight text-[var(--text-primary)]"
+                          className="flex items-center gap-1 truncate rounded bg-[var(--bg-canvas)]/90 px-1 py-0.5 text-[10px] leading-tight text-[var(--text-primary)]"
                         >
                           <span
                             className={cn(
@@ -430,8 +430,8 @@ export function CalendarModule() {
                         </div>
                       ))}
                       {dayItems.length > 2 && (
-                        <div className="font-mono-num pl-1 text-[10px] text-[var(--text-muted)]">
-                          +{dayItems.length - 2} 項
+                        <div className="font-mono-num pl-1 text-[10px] leading-tight text-[var(--text-muted)]">
+                          +{dayItems.length - 2}
                         </div>
                       )}
                     </div>
@@ -442,7 +442,7 @@ export function CalendarModule() {
           </Card>
 
           {/* Right Day Detail Panel */}
-          <Card className="flex flex-col justify-between xl:col-span-4">
+          <Card className="flex flex-col justify-between lg:col-span-4">
             <div>
               <div className="mb-4 flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
                 <div>
@@ -457,17 +457,17 @@ export function CalendarModule() {
               </div>
 
               {selectedDayEvents.length === 0 &&
-              selectedDayDeadlines.length === 0 &&
+              selectedDayCerts.length === 0 &&
               selectedDayClasses.length === 0 ? (
                 <EmptyState text="這天尚無行程" />
               ) : (
                 <div className="space-y-2.5">
-                  {selectedDayDeadlines.map((p) => (
+                  {selectedDayCerts.map((g) => (
                     <div
-                      key={p.id}
+                      key={g.id}
                       className="rounded-xl border border-[var(--rust)]/30 bg-[var(--rust-soft)] px-3 py-2.5 text-xs font-medium text-[var(--rust)]"
                     >
-                      專案截止：{p.title}
+                      證照考試：{g.milestone}
                     </div>
                   ))}
                   {selectedDayClasses.map((s) => (
