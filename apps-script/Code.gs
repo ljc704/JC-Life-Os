@@ -505,9 +505,13 @@ function processGeminiZone() {
       const subSheet = ss.getSheetByName(SHEET_SCHEMAS.subtasks.name);
       const projects = readSheetAsObjects_('projects');
       const p = parsed || { project_title: '', items: [rawContent] };
-      const matched = projects.find((pr) =>
-        String(pr.title || '').includes(String(p.project_title || ''))
-      );
+      const needle = String(p.project_title || '').trim().toLowerCase();
+      const matched = needle
+        ? projects.find((pr) => {
+            const hay = String(pr.title || '').trim().toLowerCase();
+            return hay && (hay.includes(needle) || needle.includes(hay));
+          })
+        : null;
       const projectId = (matched && matched.id) || (projects[0] && projects[0].id) || 'prj_1';
       const list = Array.isArray(p.items) ? p.items : [rawContent];
       list.forEach((itemTitle, idx) => {
@@ -643,9 +647,9 @@ function fetchFinanceNewsRSS() {
     newsSheet.clearContents();
     newsSheet.appendRow(SHEET_SCHEMAS.financeNews.headers);
     if (trimmed.length > 0) {
-      newsSheet
-        .getRange(2, 1, trimmed.length, SHEET_SCHEMAS.financeNews.headers.length)
-        .setValues(trimmed);
+      const range = newsSheet.getRange(2, 1, trimmed.length, SHEET_SCHEMAS.financeNews.headers.length);
+      range.setNumberFormat('@');
+      range.setValues(trimmed);
     }
   }
 
@@ -664,13 +668,40 @@ function readAllData_() {
   return result;
 }
 
+function formatDateCellByHeader_(headerName, dateObj, displayVal) {
+  // 優先保留試算表顯示字串（若本身已是標準格式），避免 09:00 變成 1899-12-30 或 2026-12 變成 2026-12-01
+  const disp = String(displayVal || '').trim();
+  if (headerName === 'start_time' || headerName === 'end_time') {
+    if (/^\d{1,2}:\d{2}/.test(disp)) {
+      const parts = disp.split(':');
+      return String(parts[0]).padStart(2, '0') + ':' + String(parts[1]).slice(0, 2);
+    }
+    return Utilities.formatDate(dateObj, 'Asia/Taipei', 'HH:mm');
+  }
+  if (headerName === 'month') {
+    if (/^\d{4}-\d{2}$/.test(disp)) return disp;
+    return Utilities.formatDate(dateObj, 'Asia/Taipei', 'yyyy-MM');
+  }
+  if (headerName === 'published_at' || headerName === 'created_at') {
+    if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(disp)) return disp;
+    const formatted = Utilities.formatDate(dateObj, 'Asia/Taipei', 'yyyy-MM-dd HH:mm');
+    return formatted.endsWith(' 00:00') && /^\d{4}-\d{2}-\d{2}$/.test(disp) ? disp : formatted;
+  }
+  if (headerName === 'period' || headerName === 'ticker' || headerName === 'target_price') {
+    return disp || Utilities.formatDate(dateObj, 'Asia/Taipei', 'yyyy-MM-dd');
+  }
+  return Utilities.formatDate(dateObj, 'Asia/Taipei', 'yyyy-MM-dd');
+}
+
 function readSheetAsObjects_(key) {
   const schema = SHEET_SCHEMAS[key];
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(schema.name);
   if (!sheet || sheet.getLastRow() <= 1) return [];
 
-  const values = sheet.getDataRange().getValues();
+  const dataRange = sheet.getDataRange();
+  const values = dataRange.getValues();
+  const displayValues = dataRange.getDisplayValues();
   const headers = values[0].map((h) => String(h).trim());
   const boolSet = new Set(schema.booleans || []);
   const numSet = new Set(schema.numbers || []);
@@ -678,21 +709,27 @@ function readSheetAsObjects_(key) {
   const rows = [];
   for (let r = 1; r < values.length; r++) {
     const rowArr = values[r];
+    const dispArr = displayValues[r] || [];
     const hasAnyValue = rowArr.some((cell) => cell !== '' && cell !== null && cell !== undefined);
     if (!hasAnyValue) continue;
 
     const obj = {};
     headers.forEach((h, c) => {
       let val = rowArr[c];
-      if (val instanceof Date) {
-        val = Utilities.formatDate(val, 'Asia/Taipei', 'yyyy-MM-dd');
-      }
+      const disp = dispArr[c];
       if (boolSet.has(h)) {
         obj[h] = val === true || String(val).toLowerCase() === 'true';
       } else if (numSet.has(h)) {
         obj[h] = Number(val) || 0;
+      } else if (val instanceof Date) {
+        obj[h] = formatDateCellByHeader_(h, val, disp);
       } else {
-        obj[h] = val === null || val === undefined ? '' : String(val);
+        // 針對股票代號（如 0050、00878）優先保留顯示文字的前導零
+        if (h === 'ticker' && disp && /^0\d+/.test(String(disp).trim())) {
+          obj[h] = String(disp).trim();
+        } else {
+          obj[h] = val === null || val === undefined ? '' : String(val);
+        }
       }
     });
     rows.push(obj);
@@ -712,10 +749,23 @@ function writeObjectsToSheet_(key, objects) {
   sheet.appendRow(schema.headers);
   if (!objects || objects.length === 0) return;
 
+  const boolSet = new Set(schema.booleans || []);
+  const numSet = new Set(schema.numbers || []);
+
+  // 先將純文字欄位設為 '@'（純文字格式），防止 Google 試算表把 "09:00"、"2-4"、"2026-12"、"0050" 自動轉型
+  schema.headers.forEach((h, idx) => {
+    if (!boolSet.has(h) && !numSet.has(h)) {
+      sheet.getRange(2, idx + 1, objects.length, 1).setNumberFormat('@');
+    }
+  });
+
   const matrix = objects.map((obj) =>
     schema.headers.map((h) => {
       const v = obj[h];
-      return v === undefined || v === null ? '' : v;
+      if (v === undefined || v === null) return '';
+      if (boolSet.has(h)) return Boolean(v);
+      if (numSet.has(h)) return Number(v) || 0;
+      return String(v);
     })
   );
   sheet.getRange(2, 1, matrix.length, schema.headers.length).setValues(matrix);
@@ -1194,11 +1244,23 @@ function checkUpcomingReminders() {
   const nowMin = hour * 60 + minute;
   const isoDay = Number(Utilities.formatDate(now, 'Asia/Taipei', 'u'));
 
-  // 讀取今日已提醒記錄（避免每 15 分鐘重複推播同一事件）
+  // 讀取今日已提醒記錄（避免每 15 分鐘重複推播同一事件），並自動清理過期歷史鍵值防止 PropertiesService 爆容量
   const sentPropKey = 'REMINDERS_SENT_' + today;
+  const rawTodayProp = props.getProperty(sentPropKey);
+  if (rawTodayProp === null) {
+    try {
+      const allProps = props.getProperties();
+      Object.keys(allProps).forEach((k) => {
+        if (k.indexOf('REMINDERS_SENT_') === 0 && k !== sentPropKey) {
+          props.deleteProperty(k);
+        }
+      });
+    } catch (_) {}
+  }
+
   let sentList = [];
   try {
-    sentList = JSON.parse(props.getProperty(sentPropKey) || '[]');
+    sentList = JSON.parse(rawTodayProp || '[]');
   } catch (_) {
     sentList = [];
   }
@@ -1239,7 +1301,7 @@ function checkUpcomingReminders() {
     });
   }
 
-  // 2. 考試與專案截止日前一天早上 09:00 預警
+  // 2. 考試、專案與待辦截止日前一天早上 09:00 預警
   if (cfgMap['notify_deadline_enabled'] !== 'false' && hour === 9) {
     const tomorrowExams = readSheetAsObjects_('calendar').filter(
       (c) => c.date === tomorrow && c.category === '考試'
@@ -1247,9 +1309,13 @@ function checkUpcomingReminders() {
     const tomorrowProjects = readSheetAsObjects_('projects').filter(
       (p) => p.end_date === tomorrow && p.status !== 'done'
     );
+    const tomorrowTasks = readSheetAsObjects_('tasks').filter(
+      (t) => t.due_date === tomorrow && t.status !== 'done'
+    );
     const alerts = tomorrowExams
       .map((e) => `考試：${e.title}（${e.start_time}）`)
-      .concat(tomorrowProjects.map((p) => `專案截止：${p.title}（進度 ${p.progress}%）`));
+      .concat(tomorrowProjects.map((p) => `專案截止：${p.title}（進度 ${p.progress}%）`))
+      .concat(tomorrowTasks.map((t) => `待辦期限：${t.title}`));
 
     if (alerts.length > 0) {
       markAndPush(

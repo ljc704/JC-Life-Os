@@ -330,45 +330,51 @@ export function StudyModule() {
           </div>
           {data.scheduleBase.length === 0 ? (
             <EmptyState text="尚未建立固定週課表，請點右上方前往日曆排程新增" />
-          ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-5">
-              {([1, 2, 3, 4, 5] as const).map((day) => {
-                const slots = data.scheduleBase
-                  .filter((s) => s.day_of_week === day)
-                  .sort((a, b) => a.start_time.localeCompare(b.start_time))
-                return (
-                  <div
-                    key={day}
-                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 p-3"
-                  >
-                    <div className="mb-2.5 border-b border-[var(--border-subtle)] pb-2 text-center text-sm font-semibold">
-                      {getWeekdayName(day)}
-                    </div>
-                    <div className="space-y-2">
-                      {slots.length === 0 ? (
-                        <p className="py-4 text-center text-xs text-[var(--text-muted)]">無課程</p>
-                      ) : (
-                        slots.map((s) => (
-                          <div
-                            key={s.id}
-                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5"
-                          >
-                            <div className="font-mono-num text-[11px] text-[var(--accent)]">
-                              {s.start_time}–{s.end_time}
+          ) : (() => {
+            const hasWeekend = data.scheduleBase.some((s) => s.day_of_week === 6 || s.day_of_week === 7)
+            const days: (1 | 2 | 3 | 4 | 5 | 6 | 7)[] = hasWeekend
+              ? [7, 1, 2, 3, 4, 5, 6]
+              : [1, 2, 3, 4, 5]
+            return (
+              <div className={cn('grid grid-cols-1 gap-3', hasWeekend ? 'md:grid-cols-7' : 'md:grid-cols-5')}>
+                {days.map((day) => {
+                  const slots = data.scheduleBase
+                    .filter((s) => s.day_of_week === day)
+                    .sort((a, b) => a.start_time.localeCompare(b.start_time))
+                  return (
+                    <div
+                      key={day}
+                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 p-3"
+                    >
+                      <div className="mb-2.5 border-b border-[var(--border-subtle)] pb-2 text-center text-sm font-semibold">
+                        {getWeekdayName(day)}
+                      </div>
+                      <div className="space-y-2">
+                        {slots.length === 0 ? (
+                          <p className="py-4 text-center text-xs text-[var(--text-muted)]">無課程</p>
+                        ) : (
+                          slots.map((s) => (
+                            <div
+                              key={s.id}
+                              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5"
+                            >
+                              <div className="font-mono-num text-[11px] text-[var(--accent)]">
+                                {s.start_time}–{s.end_time}
+                              </div>
+                              <div className="mt-0.5 text-xs font-semibold">{s.course_name}</div>
+                              <div className="mt-1 text-[11px] text-[var(--text-muted)]">
+                                {[s.room, s.instructor].filter(Boolean).join(' · ')}
+                              </div>
                             </div>
-                            <div className="mt-0.5 text-xs font-semibold">{s.course_name}</div>
-                            <div className="mt-1 text-[11px] text-[var(--text-muted)]">
-                              {[s.room, s.instructor].filter(Boolean).join(' · ')}
-                            </div>
-                          </div>
-                        ))
-                      )}
+                          ))
+                        )}
+                      </div>
                     </div>
-                  </div>
-                )
-              })}
-            </div>
-          )}
+                  )
+                })}
+              </div>
+            )
+          })()}
         </Card>
       )}
 

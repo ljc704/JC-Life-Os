@@ -605,11 +605,22 @@ export function LoFiPlayer({ compact = false }: { compact?: boolean }) {
           </span>
         )}
 
-        {timerSec !== null && (
-          <span className="font-mono-num text-[11px] font-medium text-[var(--accent)]">
-            {formatTimer(timerSec)}
-          </span>
-        )}
+        <button
+          type="button"
+          id="btn-lofi-pomodoro-mobile"
+          onClick={togglePomodoro}
+          title={timerSec !== null ? '取消 25 分鐘專注倒數' : '啟動 25 分鐘番茄鐘'}
+          className={cn(
+            'flex cursor-pointer items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-medium transition-colors',
+            timerSec !== null
+              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+              : 'bg-[var(--bg-surface-2)] text-[var(--text-secondary)]'
+          )}
+          aria-label={timerSec !== null ? '取消番茄鐘' : '啟動 25 分鐘番茄鐘'}
+        >
+          <Timer className="h-3 w-3" />
+          <span className="font-mono-num">{timerSec !== null ? formatTimer(timerSec) : '25m'}</span>
+        </button>
       </div>
     )
   }

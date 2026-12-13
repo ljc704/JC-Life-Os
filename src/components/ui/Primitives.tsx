@@ -439,7 +439,7 @@ export function DatePicker({
 
   const cells = useMemo(() => {
     const first = new Date(viewYear, viewMonth, 1)
-    const offset = (first.getDay() + 6) % 7
+    const offset = first.getDay() // Sun=0
     const total = new Date(viewYear, viewMonth + 1, 0).getDate()
     const arr: (string | null)[] = []
     for (let i = 0; i < offset; i++) arr.push(null)
@@ -508,7 +508,7 @@ export function DatePicker({
             </div>
 
             <div className="mb-1 grid grid-cols-7 text-center text-[10px] font-medium text-[var(--text-muted)]">
-              {['一', '二', '三', '四', '五', '六', '日'].map((w) => (
+              {['日', '一', '二', '三', '四', '五', '六'].map((w) => (
                 <div key={w} className="py-1">
                   {w}
                 </div>

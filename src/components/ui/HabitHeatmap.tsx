@@ -62,14 +62,13 @@ export function HabitHeatmap({
     return map
   }, [logs, activeIds])
 
-  // Build 52 weeks x 7 days (Mon..Sun) ending at the Sunday of today's week
+  // Build 52 weeks x 7 days (Sun..Sat) ending at the Saturday of today's week
   const { gridWeeks, monthMarkers, totalCheckins, activeDays, bestStreak } = useMemo(() => {
     const [ty, tm, td] = today.split('-').map(Number)
     const todayDate = new Date(ty, tm - 1, td)
     const jsDay = todayDate.getDay() // 0=Sun..6=Sat
-    const daysSinceMon = (jsDay + 6) % 7
-    const thisWeekMon = addDaysISO(today, -daysSinceMon)
-    const startMon = addDaysISO(thisWeekMon, -(weeks - 1) * 7)
+    const thisWeekSun = addDaysISO(today, -jsDay)
+    const startSun = addDaysISO(thisWeekSun, -(weeks - 1) * 7)
 
     const cols: { iso: string; count: number; level: number; isFuture: boolean }[][] = []
     const months: { colIndex: number; label: string }[] = []
@@ -84,7 +83,7 @@ export function HabitHeatmap({
     for (let w = 0; w < weeks; w++) {
       const col: { iso: string; count: number; level: number; isFuture: boolean }[] = []
       for (let d = 0; d < 7; d++) {
-        const iso = addDaysISO(startMon, w * 7 + d)
+        const iso = addDaysISO(startSun, w * 7 + d)
         const isFuture = iso > today
         const count = isFuture ? 0 : countByDate.get(iso) || 0
         if (!isFuture && count > 0) {
@@ -173,13 +172,13 @@ export function HabitHeatmap({
           <div className="flex gap-1.5">
             {/* Weekday axis */}
             <div className="grid grid-rows-7 gap-[3px] pr-1 text-[10px] leading-[12px] text-[var(--text-muted)]">
-              <span>一</span>
-              <span />
-              <span>三</span>
-              <span />
-              <span>五</span>
-              <span />
               <span>日</span>
+              <span />
+              <span>二</span>
+              <span />
+              <span>四</span>
+              <span />
+              <span>六</span>
             </div>
 
             {/* Week columns */}

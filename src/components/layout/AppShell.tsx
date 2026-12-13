@@ -625,7 +625,7 @@ export function AppShell({
         <div
           role="status"
           className={cn(
-            'fixed top-4 right-4 z-50 rounded-xl border px-4 py-2.5 text-sm font-medium shadow-lg transition-all',
+            'fixed inset-x-4 top-[calc(env(safe-area-inset-top,0px)+64px)] z-50 rounded-xl border px-4 py-2.5 text-center text-sm font-medium shadow-lg transition-all lg:inset-x-auto lg:top-4 lg:right-4 lg:text-left',
             toast.tone === 'success'
               ? 'border-[var(--sage)]/30 bg-[var(--bg-elevated)] text-[var(--sage)]'
               : toast.tone === 'warn'

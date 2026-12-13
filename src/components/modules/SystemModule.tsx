@@ -10,6 +10,7 @@ import {
   Plus,
   QrCode,
   RefreshCw,
+  RotateCcw,
   Rss,
   Search,
   Send,
@@ -17,10 +18,11 @@ import {
   Smartphone,
   Sun,
   Trash2,
+  Upload,
   UploadCloud,
 } from 'lucide-react'
 import QRCode from 'qrcode'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Bar,
   BarChart,
@@ -90,12 +92,15 @@ export function SystemModule() {
     pendingSheetCount,
     clearAllData,
     loadDemoData,
+    importBackupData,
+    updateTaskStatus,
     themePreset,
     setThemePreset,
     themeMode,
     setThemeMode,
     showToast,
     upsertSystemConfig,
+    upsertSystemConfigBatch,
     deleteSystemConfig,
     sendMorningBriefingNow,
     testPushNotification,
@@ -107,6 +112,12 @@ export function SystemModule() {
   const [passInput, setPassInput] = useState(syncConfig.passphrase)
   const [archiveSearch, setArchiveSearch] = useState('')
   const [copiedPrompt, setCopiedPrompt] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    setUrlInput(syncConfig.appsScriptUrl)
+    setPassInput(syncConfig.passphrase)
+  }, [syncConfig.appsScriptUrl, syncConfig.passphrase])
 
   // Change site entry password
   const [newSitePwd, setNewSitePwd] = useState('')
@@ -176,31 +187,36 @@ export function SystemModule() {
 
   const handleSaveBriefing = (e: React.FormEvent) => {
     e.preventDefault()
-    upsertSystemConfig({
-      key: 'briefing_email',
-      value: briefingEmail.trim(),
-      description: '晨間簡報 Gmail 收件信箱（留空預設寄給 Google 帳號本人）',
-    })
-    upsertSystemConfig({
-      key: 'briefing_gmail_enabled',
-      value: briefingGmailOn ? 'true' : 'false',
-      description: '是否啟用 Gmail 晨間簡報',
-    })
-    upsertSystemConfig({
-      key: 'briefing_tg_enabled',
-      value: briefingTgOn ? 'true' : 'false',
-      description: '是否啟用 Telegram 晨間簡報',
-    })
-    upsertSystemConfig({
-      key: 'briefing_tg_chat_id',
-      value: briefingTgChatId.trim(),
-      description: 'Telegram Chat ID（Bot Token 請存於 Apps Script 指令碼屬性 TELEGRAM_BOT_TOKEN）',
-    })
-    upsertSystemConfig({
-      key: 'briefing_hour',
-      value: briefingHour,
-      description: '晨間簡報每日寄送小時（台灣時間，修改後於 Apps Script 重跑 setupMorningBriefingTrigger 生效）',
-    })
+    upsertSystemConfigBatch(
+      [
+        {
+          key: 'briefing_email',
+          value: briefingEmail.trim(),
+          description: '晨間簡報 Gmail 收件信箱（留空預設寄給 Google 帳號本人）',
+        },
+        {
+          key: 'briefing_gmail_enabled',
+          value: briefingGmailOn ? 'true' : 'false',
+          description: '是否啟用 Gmail 晨間簡報',
+        },
+        {
+          key: 'briefing_tg_enabled',
+          value: briefingTgOn ? 'true' : 'false',
+          description: '是否啟用 Telegram 晨間簡報',
+        },
+        {
+          key: 'briefing_tg_chat_id',
+          value: briefingTgChatId.trim(),
+          description: 'Telegram Chat ID（Bot Token 請存於 Apps Script 指令碼屬性 TELEGRAM_BOT_TOKEN）',
+        },
+        {
+          key: 'briefing_hour',
+          value: briefingHour,
+          description: '晨間簡報每日寄送小時（台灣時間，修改後於 Apps Script 重跑 setupMorningBriefingTrigger 生效）',
+        },
+      ],
+      '已儲存晨間簡報設定並自動同步'
+    )
   }
 
   // S25+ Mobile Notification & ntfy Push State
@@ -220,6 +236,23 @@ export function SystemModule() {
   )
   const [habitNotifyHour, setHabitNotifyHour] = useState(() => getCfg('notify_habit_hour', '21'))
   const [copiedTopic, setCopiedTopic] = useState(false)
+
+  // Re-sync form states whenever systemConfig is pulled from Google Sheets
+  useEffect(() => {
+    const read = (k: string, fallback = '') =>
+      data.systemConfig.find((c) => c.key === k)?.value ?? fallback
+    setBriefingEmail(read('briefing_email'))
+    setBriefingGmailOn(read('briefing_gmail_enabled', 'true') !== 'false')
+    setBriefingTgOn(read('briefing_tg_enabled', 'false') === 'true')
+    setBriefingTgChatId(read('briefing_tg_chat_id'))
+    setBriefingHour(read('briefing_hour', '7'))
+    setNtfyTopic(read('ntfy_topic'))
+    setNtfyEnabled(read('notify_ntfy_enabled', 'true') !== 'false')
+    setEventNotifyOn(read('notify_event_enabled', 'true') !== 'false')
+    setDeadlineNotifyOn(read('notify_deadline_enabled', 'true') !== 'false')
+    setHabitNotifyOn(read('notify_habit_enabled', 'true') !== 'false')
+    setHabitNotifyHour(read('notify_habit_hour', '21'))
+  }, [data.systemConfig])
 
   const handleRequestBrowserNotif = async () => {
     const res = await requestNotificationPermission()
@@ -265,36 +298,41 @@ export function SystemModule() {
 
   const handleSaveNotifySettings = (e: React.FormEvent) => {
     e.preventDefault()
-    upsertSystemConfig({
-      key: 'ntfy_topic',
-      value: ntfyTopic.trim(),
-      description: 'ntfy.sh 私密推播頻道名稱（於 S25+ ntfy App 訂閱同一名稱）',
-    })
-    upsertSystemConfig({
-      key: 'notify_ntfy_enabled',
-      value: ntfyEnabled ? 'true' : 'false',
-      description: '是否啟用 ntfy 背景推播',
-    })
-    upsertSystemConfig({
-      key: 'notify_event_enabled',
-      value: eventNotifyOn ? 'true' : 'false',
-      description: '行程與固定課表開始前 15 分鐘提醒',
-    })
-    upsertSystemConfig({
-      key: 'notify_deadline_enabled',
-      value: deadlineNotifyOn ? 'true' : 'false',
-      description: '考試與專案截止日前一天 09:00 預警',
-    })
-    upsertSystemConfig({
-      key: 'notify_habit_enabled',
-      value: habitNotifyOn ? 'true' : 'false',
-      description: '晚間微習慣未打卡防斷鏈提醒',
-    })
-    upsertSystemConfig({
-      key: 'notify_habit_hour',
-      value: habitNotifyHour,
-      description: '晚間微習慣提醒小時（台灣時間）',
-    })
+    upsertSystemConfigBatch(
+      [
+        {
+          key: 'ntfy_topic',
+          value: ntfyTopic.trim(),
+          description: 'ntfy.sh 私密推播頻道名稱（於 S25+ ntfy App 訂閱同一名稱）',
+        },
+        {
+          key: 'notify_ntfy_enabled',
+          value: ntfyEnabled ? 'true' : 'false',
+          description: '是否啟用 ntfy 背景推播',
+        },
+        {
+          key: 'notify_event_enabled',
+          value: eventNotifyOn ? 'true' : 'false',
+          description: '行程與固定課表開始前 15 分鐘提醒',
+        },
+        {
+          key: 'notify_deadline_enabled',
+          value: deadlineNotifyOn ? 'true' : 'false',
+          description: '考試與專案截止日前一天 09:00 預警',
+        },
+        {
+          key: 'notify_habit_enabled',
+          value: habitNotifyOn ? 'true' : 'false',
+          description: '晚間微習慣未打卡防斷鏈提醒',
+        },
+        {
+          key: 'notify_habit_hour',
+          value: habitNotifyHour,
+          description: '晚間微習慣提醒小時（台灣時間）',
+        },
+      ],
+      '已儲存手機通知設定並自動同步'
+    )
   }
 
   // Real last-7-days completed task counts (zero fake numbers!)
@@ -426,6 +464,19 @@ export function SystemModule() {
     a.click()
     URL.revokeObjectURL(url)
     showToast('已下載本機 JSON 備份檔', 'success')
+  }
+
+  const handleImportJson = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        importBackupData(reader.result)
+      }
+    }
+    reader.readAsText(file)
+    e.target.value = ''
   }
 
   const copyPrompt = async () => {
@@ -653,6 +704,20 @@ export function SystemModule() {
                 <Button type="button" onClick={handleExportJson}>
                   <Download className="h-3.5 w-3.5" /> 匯出 JSON 備份
                 </Button>
+                <Button
+                  type="button"
+                  id="btn-import-json"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Upload className="h-3.5 w-3.5" /> 匯入 JSON 還原
+                </Button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleImportJson}
+                  className="hidden"
+                />
               </div>
             </form>
 
@@ -760,11 +825,35 @@ export function SystemModule() {
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3 text-xs">
               <span className="text-[var(--text-muted)]">資料管理（預設為完全空白，無假資料）</span>
               <div className="flex gap-2">
-                <Button size="sm" variant="ghost" onClick={loadDemoData}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        '確定要載入 3 筆極簡範例嗎？目前的本機與雲端紀錄將被範例覆蓋（會保留登入密碼與 RSS 設定）。'
+                      )
+                    ) {
+                      loadDemoData()
+                    }
+                  }}
+                >
                   載入 3 筆極簡範例
                 </Button>
-                <Button size="sm" variant="danger" onClick={clearAllData}>
-                  清空本機全部紀錄
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        '確定要清空全部紀錄嗎？此動作會同步清空 Google Sheets（但會保留登入密碼與 RSS 設定），建議先匯出 JSON 備份。'
+                      )
+                    ) {
+                      clearAllData()
+                    }
+                  }}
+                >
+                  清空全部紀錄
                 </Button>
               </div>
             </div>
@@ -1248,8 +1337,8 @@ export function SystemModule() {
           ) : (
             <div className="divide-y divide-[var(--border-subtle)]">
               {completedTasks.map((t) => (
-                <div key={t.id} className="flex items-center justify-between py-3 text-sm">
-                  <div>
+                <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                  <div className="min-w-0">
                     <span className="font-medium">{t.title}</span>
                     {t.target && (
                       <Badge tone="neutral" className="ml-2">
@@ -1257,9 +1346,22 @@ export function SystemModule() {
                       </Badge>
                     )}
                   </div>
-                  <span className="font-mono-num text-xs text-[var(--text-muted)]">
-                    完成於 {t.completed_at || '—'}
-                  </span>
+                  <div className="flex shrink-0 items-center gap-2.5">
+                    <span className="font-mono-num text-xs text-[var(--text-muted)]">
+                      完成於 {t.completed_at || '—'}
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        updateTaskStatus(t.id, 'inbox')
+                        showToast(`已恢復「${t.title}」至收件匣`, 'success')
+                      }}
+                    >
+                      <RotateCcw className="h-3 w-3" /> 恢復
+                    </Button>
+                  </div>
                 </div>
               ))}
             </div>

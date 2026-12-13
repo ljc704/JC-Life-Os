@@ -110,7 +110,7 @@ function DraggableTaskCard({
           <div className="text-sm font-medium text-[var(--text-primary)]">{task.title}</div>
           {(overdue || task.due_date || task.target) && (
             <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
-              {overdue && <Badge tone="rust">逾期自動順延</Badge>}
+              {overdue && <Badge tone="rust">已逾期</Badge>}
               {task.due_date && (
                 <span className="font-mono-num text-[var(--text-muted)]">{task.due_date}</span>
               )}
@@ -274,7 +274,7 @@ export function TasksModule() {
           <div className="min-w-0 flex-1">
             <div className="text-sm font-medium text-[var(--text-primary)]">{t.title}</div>
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
-              {overdue && <Badge tone="rust">逾期自動順延</Badge>}
+              {overdue && <Badge tone="rust">已逾期</Badge>}
               {t.due_date && (
                 <span className="font-mono-num text-[var(--text-muted)]">{t.due_date}</span>
               )}
@@ -337,7 +337,7 @@ export function TasksModule() {
         <div className="mb-4 flex items-center gap-2 rounded-xl border border-[var(--rust)]/30 bg-[var(--rust-soft)] px-4 py-2.5 text-sm text-[var(--rust)]">
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>
-            偵測到 <strong>{overdueTasks.length}</strong> 項逾期未完成任務，已自動順延提醒。
+            偵測到 <strong>{overdueTasks.length}</strong> 項已逾期未完成任務，請優先處理或調整截止日。
           </span>
         </div>
       )}

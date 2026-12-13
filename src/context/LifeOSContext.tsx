@@ -85,6 +85,7 @@ interface LifeOSContextValue {
   deleteGeminiItem: (id: string) => void
   clearAllData: () => void
   loadDemoData: () => void
+  importBackupData: (raw: string) => boolean
   toast: ToastMessage | null
   showToast: (text: string, tone?: 'default' | 'success' | 'warn') => void
 
@@ -174,6 +175,7 @@ interface LifeOSContextValue {
 
   // System Config, Morning Briefing & Push Notifications
   upsertSystemConfig: (row: SystemConfigRow) => void
+  upsertSystemConfigBatch: (rows: SystemConfigRow[], toastText?: string) => void
   deleteSystemConfig: (key: string) => void
   sendMorningBriefingNow: () => Promise<void>
   testPushNotification: () => Promise<void>
@@ -839,24 +841,57 @@ export function LifeOSProvider({ children }: { children: React.ReactNode }) {
     )
   }
 
+  const isProtectedConfigKey = (key: string) => key === 'site_auth_hash' || key.startsWith('rss_')
+
   const clearAllData = () => {
     const empty = createEmptyData()
-    setData(empty)
-    dataRef.current = empty
-    if (isRemoteConfigured(syncConfigRef.current)) {
-      scheduleAutoPush(Object.keys(empty) as (keyof LifeOSData)[])
-    }
-    showToast('已清空紀錄並自動同步')
+    const preserved = dataRef.current.systemConfig.filter((c) => isProtectedConfigKey(c.key))
+    const next: LifeOSData = { ...empty, systemConfig: preserved.length ? preserved : empty.systemConfig }
+    setData(next)
+    dataRef.current = next
+    scheduleAutoPush(Object.keys(next) as (keyof LifeOSData)[])
+    showToast('已清空紀錄（保留登入密碼與 RSS 設定）並自動同步')
   }
 
   const loadDemoData = () => {
     const demo = createOptionalDemoData()
-    setData(demo)
-    dataRef.current = demo
-    if (isRemoteConfigured(syncConfigRef.current)) {
-      scheduleAutoPush(['calendar', 'tasks', 'counters'])
+    const preserved = dataRef.current.systemConfig.filter((c) => isProtectedConfigKey(c.key))
+    const keep = new Set(preserved.map((c) => c.key))
+    const next: LifeOSData = {
+      ...demo,
+      systemConfig: [...demo.systemConfig.filter((c) => !keep.has(c.key)), ...preserved],
     }
+    setData(next)
+    dataRef.current = next
+    scheduleAutoPush(Object.keys(next) as (keyof LifeOSData)[])
     showToast('已載入精簡範例資料', 'success')
+  }
+
+  const importBackupData = (raw: string): boolean => {
+    try {
+      const parsed = JSON.parse(raw) as Partial<LifeOSData>
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('格式錯誤')
+      const empty = createEmptyData()
+      const validKeys = (Object.keys(empty) as (keyof LifeOSData)[]).filter((k) => {
+        const v = (parsed as Record<string, unknown>)[k]
+        return v !== undefined && (Array.isArray(empty[k]) ? Array.isArray(v) : typeof v === typeof empty[k])
+      })
+      if (validKeys.length === 0) throw new Error('找不到任何可匯入的資料表')
+      const next = { ...empty } as LifeOSData
+      ;(Object.keys(empty) as (keyof LifeOSData)[]).forEach((k) => {
+        ;(next as unknown as Record<string, unknown>)[k] = validKeys.includes(k)
+          ? (parsed as Record<string, unknown>)[k]
+          : dataRef.current[k]
+      })
+      setData(next)
+      dataRef.current = next
+      scheduleAutoPush(validKeys)
+      showToast(`已匯入備份（${validKeys.length} 個資料表）並自動同步`, 'success')
+      return true
+    } catch (err) {
+      showToast(`匯入失敗：${err instanceof Error ? err.message : '無法解析 JSON'}`, 'warn')
+      return false
+    }
   }
 
   // Calendar & Weekly Schedule
@@ -1528,6 +1563,19 @@ export function LifeOSProvider({ children }: { children: React.ReactNode }) {
     showToast('已儲存系統設定', 'success')
   }
 
+  const upsertSystemConfigBatch = (rows: SystemConfigRow[], toastText = '已儲存系統設定') => {
+    if (rows.length === 0) return
+    commitAndSync(
+      (prev) => {
+        const map = new Map(prev.systemConfig.map((c) => [c.key, c] as const))
+        rows.forEach((r) => map.set(r.key, r))
+        return { ...prev, systemConfig: Array.from(map.values()) }
+      },
+      ['systemConfig']
+    )
+    showToast(toastText, 'success')
+  }
+
   const deleteSystemConfig = (key: string) => {
     commitAndSync(
       (prev) => ({ ...prev, systemConfig: prev.systemConfig.filter((c) => c.key !== key) }),
@@ -1737,6 +1785,7 @@ export function LifeOSProvider({ children }: { children: React.ReactNode }) {
       deleteGeminiItem,
       clearAllData,
       loadDemoData,
+      importBackupData,
       toast,
       showToast,
       addCalendarEvent,
@@ -1802,6 +1851,7 @@ export function LifeOSProvider({ children }: { children: React.ReactNode }) {
       toggleSportsLifeDone,
       resetPackingList,
       upsertSystemConfig,
+      upsertSystemConfigBatch,
       deleteSystemConfig,
       sendMorningBriefingNow,
       testPushNotification,

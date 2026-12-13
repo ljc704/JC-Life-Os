@@ -1,5 +1,5 @@
 import { Pencil, Plus, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   Area,
   AreaChart,
@@ -75,15 +75,24 @@ export function FinanceModule() {
   const [divName, setDivName] = useState('')
   const [divAmount, setDivAmount] = useState('')
 
-  const latest = data.netWorth[data.netWorth.length - 1]
-  const prev = data.netWorth[data.netWorth.length - 2]
+  const sortedNetWorth = useMemo(
+    () => [...data.netWorth].sort((a, b) => a.month.localeCompare(b.month)),
+    [data.netWorth]
+  )
+  const sortedDividends = useMemo(
+    () => [...data.dividends].sort((a, b) => b.date.localeCompare(a.date)),
+    [data.dividends]
+  )
+
+  const latest = sortedNetWorth[sortedNetWorth.length - 1]
+  const prev = sortedNetWorth[sortedNetWorth.length - 2]
   const momDelta = latest && prev ? latest.total - prev.total : 0
 
   const cashPct = latest ? Math.round((latest.cash / Math.max(1, latest.total)) * 100) : 0
   const twPct = latest ? Math.round((latest.tw_stock / Math.max(1, latest.total)) * 100) : 0
   const usPct = latest ? Math.max(0, 100 - cashPct - twPct) : 0
 
-  const totalDividends = data.dividends.reduce((s, d) => s + d.amount_twd, 0)
+  const totalDividends = sortedDividends.reduce((s, d) => s + d.amount_twd, 0)
 
   const handleAddNetWorth = (e: React.FormEvent) => {
     e.preventDefault()
@@ -249,9 +258,9 @@ export function FinanceModule() {
               </Button>
             </form>
 
-            {data.netWorth.length > 0 && (
+            {sortedNetWorth.length > 0 && (
               <div className="mt-4 divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)] pt-2">
-                {data.netWorth.map((row) => (
+                {sortedNetWorth.slice().reverse().map((row) => (
                   <div key={row.month} className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
                     <div className="flex flex-wrap items-center gap-3">
                       <span className="font-mono-num font-semibold">{row.month}</span>
@@ -389,11 +398,11 @@ export function FinanceModule() {
               <h2 className="text-sm font-semibold">股息入帳紀錄</h2>
               <Badge tone="sage">累計 {formatCurrencyTWD(totalDividends)}</Badge>
             </div>
-            {data.dividends.length === 0 ? (
+            {sortedDividends.length === 0 ? (
               <EmptyState text="尚未新增股息紀錄" />
             ) : (
               <div className="divide-y divide-[var(--border-subtle)]">
-                {data.dividends.map((d) => (
+                {sortedDividends.map((d) => (
                   <div key={d.id} className="flex items-center justify-between py-3 text-sm">
                     <div className="flex items-center gap-2.5">
                       <span className="font-mono-num text-xs text-[var(--text-muted)]">{d.date}</span>

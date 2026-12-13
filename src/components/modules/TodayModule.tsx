@@ -392,7 +392,7 @@ export function TodayModule() {
                         {task.title}
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
-                        {overdue && <Badge tone="rust">逾期已順延</Badge>}
+                        {overdue && <Badge tone="rust">已逾期</Badge>}
                         {task.due_date && (
                           <span className="font-mono-num text-[var(--text-muted)]">
                             期限 {task.due_date}

@@ -38,7 +38,7 @@ const CATEGORY_OPTIONS = [
   { value: '生活', label: '生活' },
 ]
 
-const WEEKDAY_OPTIONS = [1, 2, 3, 4, 5, 6, 7].map((d) => ({
+const WEEKDAY_OPTIONS = [7, 1, 2, 3, 4, 5, 6].map((d) => ({
   value: String(d),
   label: getWeekdayName(d),
 }))
@@ -133,9 +133,26 @@ export function CalendarModule() {
     return map
   }, [data.calendar, data.projects])
 
+  const scheduleByWeekday = useMemo(() => {
+    const map = new Map<number, ScheduleBaseSlot[]>()
+    data.scheduleBase.forEach((s) => {
+      const list = map.get(s.day_of_week) || []
+      list.push(s)
+      map.set(s.day_of_week, list)
+    })
+    map.forEach((list) => list.sort((a, b) => a.start_time.localeCompare(b.start_time)))
+    return map
+  }, [data.scheduleBase])
+
+  const getWeekdayForISO = (iso: string) => {
+    const [y, m, d] = iso.split('-').map(Number)
+    const js = new Date(y, m - 1, d).getDay()
+    return js === 0 ? 7 : js
+  }
+
   const monthDays = useMemo(() => {
     const firstDay = new Date(viewYear, viewMonth, 1)
-    const startOffset = (firstDay.getDay() + 6) % 7 // Mon=0
+    const startOffset = firstDay.getDay() // Sun=0
     const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate()
     const cells: (string | null)[] = []
     for (let i = 0; i < startOffset; i++) cells.push(null)
@@ -250,6 +267,10 @@ export function CalendarModule() {
   const selectedDayDeadlines = data.projects.filter(
     (p) => p.end_date === selectedDate && p.status !== 'done'
   )
+  const selectedDayClasses = scheduleByWeekday.get(getWeekdayForISO(selectedDate)) || []
+  const hasWeekendSlots = data.scheduleBase.some((s) => s.day_of_week === 6 || s.day_of_week === 7)
+  const [showWeekendWeek, setShowWeekendWeek] = useState(false)
+  const renderWeekendWeek = hasWeekendSlots || showWeekendWeek
 
   return (
     <div>
@@ -312,12 +333,12 @@ export function CalendarModule() {
               </div>
             </div>
 
-            {/* Weekday Header */}
+            {/* Weekday Header (Sunday-first) */}
             <div className="grid grid-cols-7 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/50 text-center text-xs font-medium text-[var(--text-muted)]">
-              {['週一', '週二', '週三', '週四', '週五', '週六', '週日'].map((w, idx) => (
+              {['週日', '週一', '週二', '週三', '週四', '週五', '週六'].map((w, idx) => (
                 <div
                   key={w}
-                  className={cn('py-2.5', idx >= 5 && 'text-[var(--accent)]/80')}
+                  className={cn('py-2.5', (idx === 0 || idx === 6) && 'text-[var(--accent)]/80')}
                 >
                   {w}
                 </div>
@@ -327,7 +348,7 @@ export function CalendarModule() {
             {/* Day Grid */}
             <div className="grid grid-cols-7 divide-x divide-y divide-[var(--border-subtle)]/70">
               {monthDays.map((iso, idx) => {
-                const isWeekend = idx % 7 >= 5
+                const isWeekend = idx % 7 === 0 || idx % 7 === 6
                 if (!iso) {
                   return (
                     <div
@@ -339,7 +360,17 @@ export function CalendarModule() {
                     />
                   )
                 }
-                const dayItems = dateEventsMap.get(iso) || []
+                const dayEvents = dateEventsMap.get(iso) || []
+                const dayClasses = scheduleByWeekday.get(getWeekdayForISO(iso)) || []
+                const dayItems = [
+                  ...dayEvents,
+                  ...dayClasses.map((s) => ({
+                    id: `cls_${s.id}`,
+                    title: s.course_name,
+                    time: `${s.start_time}–${s.end_time}`,
+                    category: '課業',
+                  })),
+                ]
                 const isToday = iso === today
                 const isSelected = iso === selectedDate
                 return (
@@ -426,7 +457,9 @@ export function CalendarModule() {
                 </Button>
               </div>
 
-              {selectedDayEvents.length === 0 && selectedDayDeadlines.length === 0 ? (
+              {selectedDayEvents.length === 0 &&
+              selectedDayDeadlines.length === 0 &&
+              selectedDayClasses.length === 0 ? (
                 <EmptyState text="這天尚無行程，點右上角「新增」排入事項" />
               ) : (
                 <div className="space-y-2.5">
@@ -436,6 +469,28 @@ export function CalendarModule() {
                       className="rounded-xl border border-[var(--rust)]/30 bg-[var(--rust-soft)] px-3 py-2.5 text-xs font-medium text-[var(--rust)]"
                     >
                       專案截止：{p.title}
+                    </div>
+                  ))}
+                  {selectedDayClasses.map((s) => (
+                    <div
+                      key={s.id}
+                      className="rounded-xl border border-[var(--slate)]/25 bg-[var(--slate-soft)]/70 p-3"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <Clock className="h-3 w-3 text-[var(--slate)]" />
+                        <span className="font-mono-num text-xs font-medium text-[var(--slate)]">
+                          {s.start_time}–{s.end_time}
+                        </span>
+                        <Badge tone="neutral">固定課表</Badge>
+                      </div>
+                      <div className="mt-1.5 text-sm font-semibold text-[var(--text-primary)]">
+                        {s.course_name}
+                      </div>
+                      {(s.room || s.instructor) && (
+                        <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                          {[s.room, s.instructor].filter(Boolean).join(' · ')}
+                        </p>
+                      )}
                     </div>
                   ))}
                   {selectedDayEvents.map((ev) => (
@@ -508,13 +563,28 @@ export function CalendarModule() {
                 資料表：`02_Schedule_Base`，點擊卡片可隨時修改或刪除
               </p>
             </div>
-            <Button size="sm" variant="primary" onClick={() => openAddSlot(1)}>
-              <Plus className="h-3.5 w-3.5" /> 新增時段
-            </Button>
+            <div className="flex items-center gap-2">
+              {!hasWeekendSlots && (
+                <Button size="sm" onClick={() => setShowWeekendWeek((v) => !v)}>
+                  {showWeekendWeek ? '只看平日' : '顯示週日/週六'}
+                </Button>
+              )}
+              <Button size="sm" variant="primary" onClick={() => openAddSlot(1)}>
+                <Plus className="h-3.5 w-3.5" /> 新增時段
+              </Button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-5">
-            {([1, 2, 3, 4, 5] as const).map((day) => {
+          <div
+            className={cn(
+              'grid grid-cols-1 gap-3',
+              renderWeekendWeek ? 'md:grid-cols-7' : 'md:grid-cols-5'
+            )}
+          >
+            {(renderWeekendWeek
+              ? ([7, 1, 2, 3, 4, 5, 6] as const)
+              : ([1, 2, 3, 4, 5] as const)
+            ).map((day) => {
               const slots = data.scheduleBase
                 .filter((s) => s.day_of_week === day)
                 .sort((a, b) => a.start_time.localeCompare(b.start_time))
