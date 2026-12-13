@@ -259,6 +259,8 @@ function doGet(e) {
 }
 
 function doPost(e) {
+  const lock = LockService.getScriptLock();
+  let hasLock = false;
   try {
     const raw = (e && e.postData && e.postData.contents) || '{}';
     const body = JSON.parse(raw);
@@ -268,7 +270,28 @@ function doPost(e) {
       return jsonOutput_({ ok: false, message: auth.message });
     }
 
+    hasLock = lock.tryLock(15000);
+    if (!hasLock) {
+      return jsonOutput_({ ok: false, message: '試算表忙碌中，系統稍後將自動重試。' });
+    }
+
     const action = body.action || 'upsert_sheet';
+
+    if (action === 'upsert_sheets') {
+      const sheetsMap = body.sheets || {};
+      const updatedNames = [];
+      Object.keys(sheetsMap).forEach((key) => {
+        if (SHEET_SCHEMAS[key] && Array.isArray(sheetsMap[key])) {
+          writeObjectsToSheet_(key, sheetsMap[key]);
+          updatedNames.push(SHEET_SCHEMAS[key].name);
+        }
+      });
+      return jsonOutput_({
+        ok: true,
+        message: `已自動同步 ${updatedNames.length} 張工作表`,
+        syncedAt: formatNowTaipei_(),
+      });
+    }
 
     if (action === 'upsert_sheet') {
       const key = body.sheetKey;
@@ -341,6 +364,10 @@ function doPost(e) {
       ok: false,
       message: '寫入失敗：' + (err && err.message ? err.message : String(err)),
     });
+  } finally {
+    if (hasLock) {
+      lock.releaseLock();
+    }
   }
 }
 

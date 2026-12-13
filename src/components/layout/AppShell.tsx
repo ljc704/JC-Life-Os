@@ -31,6 +31,9 @@ export function AppShell({
     data,
     syncConfig,
     isSyncing,
+    syncState,
+    syncError,
+    pendingSheetCount,
     syncNow,
     toast,
   } = useLifeOS()
@@ -165,24 +168,41 @@ export function AppShell({
           ))}
         </nav>
 
-        {/* Connection status strip + Persistent Lo-Fi Player */}
+        {/* Live Auto-Sync Status Strip + Persistent Lo-Fi Player */}
         <div className="space-y-2 border-t border-[var(--border-subtle)] p-3">
           <button
             type="button"
             onClick={() => handleSelectModule('system')}
+            title={syncError || '全程自動雙向同步中，無需手動點擊'}
             className="flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-surface)]"
           >
-            <span className="flex items-center gap-1.5">
+            <span className="flex items-center gap-1.5 truncate">
               <ShieldCheck
                 className={cn(
-                  'h-3.5 w-3.5',
-                  isConnected ? 'text-[var(--sage)]' : 'text-[var(--amber)]'
+                  'h-3.5 w-3.5 shrink-0',
+                  syncState === 'idle'
+                    ? 'text-[var(--sage)]'
+                    : syncState === 'syncing'
+                      ? 'animate-pulse text-[var(--accent)]'
+                      : syncState === 'error'
+                        ? 'text-[var(--rust)]'
+                        : 'text-[var(--amber)]'
                 )}
               />
-              <span>{isConnected ? 'Sheets 已連線' : '尚未綁定試算表'}</span>
+              <span className="truncate">
+                {syncState === 'unconfigured'
+                  ? '尚未綁定試算表'
+                  : syncState === 'syncing'
+                    ? '自動雙向同步中…'
+                    : syncState === 'pending'
+                      ? `待自動上傳（${pendingSheetCount}）`
+                      : syncState === 'error'
+                        ? '同步異常（點此檢查）'
+                        : '自動雙向同步中'}
+              </span>
             </span>
-            <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
-              {syncConfig.lastSyncedAt ?? '設定'}
+            <span className="font-mono-num shrink-0 text-[11px] text-[var(--text-muted)]">
+              {syncConfig.lastSyncedAt ?? (isConnected ? '就緒' : '設定')}
             </span>
           </button>
 

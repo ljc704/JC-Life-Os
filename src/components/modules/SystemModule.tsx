@@ -53,6 +53,9 @@ export function SystemModule() {
     syncNow,
     pushAllToSheets,
     isSyncing,
+    syncState,
+    syncError,
+    pendingSheetCount,
     clearAllData,
     loadDemoData,
     themePreset,
@@ -314,16 +317,40 @@ export function SystemModule() {
               <div>
                 <h2 className="flex items-center gap-2 text-sm font-semibold">
                   <Lock className="h-4 w-4 text-[var(--sage)]" />
-                  Google Sheets + Apps Script 安全連線設定
+                  Google Sheets 全自動雙向同步設定
                 </h2>
                 <p className="mt-1 text-xs text-[var(--text-muted)]">
-                  憑證僅存於此裝置瀏覽器的 localStorage，絕不寫入公開 GitHub 程式碼。
+                  設定一次後即全程全自動同步（修改 0.6 秒內自動寫回、每 60 秒與切回分頁自動拉取最新資料與 Gemini 專區），免手動點擊；憑證僅存於本機 localStorage。
                 </p>
               </div>
-              <Badge tone={syncConfig.appsScriptUrl && syncConfig.passphrase ? 'sage' : 'amber'}>
-                {syncConfig.appsScriptUrl && syncConfig.passphrase ? '已綁定雲端端點' : '尚未綁定'}
+              <Badge
+                tone={
+                  syncState === 'idle'
+                    ? 'sage'
+                    : syncState === 'syncing'
+                      ? 'accent'
+                      : syncState === 'error'
+                        ? 'rust'
+                        : 'amber'
+                }
+              >
+                {syncState === 'unconfigured'
+                  ? '尚未綁定'
+                  : syncState === 'syncing'
+                    ? '自動同步中…'
+                    : syncState === 'pending'
+                      ? `待補傳 ${pendingSheetCount} 表`
+                      : syncState === 'error'
+                        ? '連線異常'
+                        : `全自動同步已開啟${syncConfig.lastSyncedAt ? ` · ${syncConfig.lastSyncedAt}` : ''}`}
               </Badge>
             </div>
+
+            {syncError && (
+              <div className="mt-3 rounded-xl border border-[var(--rust)]/30 bg-[var(--rust-soft)] px-3 py-2 text-xs text-[var(--rust)]">
+                最近一次自動同步錯誤：{syncError}（恢復連線或修正憑證後將自動重試）
+              </div>
+            )}
 
             <form onSubmit={handleSaveConnection} className="mt-4 space-y-3">
               <div>

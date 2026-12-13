@@ -25,7 +25,7 @@ export async function fetchFromAppsScript(
   if (!isRemoteConfigured(config)) {
     return {
       ok: false,
-      message: '尚未設定 Apps Script 網址或通關密語，目前使用本機展示資料。',
+      message: '尚未設定 Apps Script 網址或通關密語。',
     }
   }
 
@@ -33,8 +33,10 @@ export async function fetchFromAppsScript(
     const url = new URL(config.appsScriptUrl.trim())
     url.searchParams.set('action', action)
     url.searchParams.set('passphrase', config.passphrase.trim())
+    // Cache-busting timestamp so browser/CDN always fetches latest Google Sheets state
+    url.searchParams.set('_t', String(Date.now()))
 
-    const res = await fetch(url.toString(), { method: 'GET' })
+    const res = await fetch(url.toString(), { method: 'GET', cache: 'no-store' })
     if (!res.ok) {
       return { ok: false, message: `遠端回應錯誤（HTTP ${res.status}）` }
     }
@@ -47,13 +49,12 @@ export async function fetchFromAppsScript(
   }
 }
 
-export async function pushSheetToAppsScript<K extends keyof LifeOSData>(
+export async function pushSheetsBatchToAppsScript(
   config: SyncConfig,
-  sheetKey: K,
-  rows: LifeOSData[K]
+  sheets: Partial<LifeOSData>
 ): Promise<SyncResponse> {
   if (!isRemoteConfigured(config)) {
-    return { ok: true, message: '本機模式已儲存' }
+    return { ok: true, message: '本機已儲存' }
   }
 
   try {
@@ -61,20 +62,19 @@ export async function pushSheetToAppsScript<K extends keyof LifeOSData>(
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({
-        action: 'upsert_sheet',
+        action: 'upsert_sheets',
         passphrase: config.passphrase.trim(),
-        sheetKey,
-        rows,
+        sheets,
       }),
     })
     if (!res.ok) {
-      return { ok: false, message: `寫入失敗（HTTP ${res.status}）` }
+      return { ok: false, message: `自動寫入失敗（HTTP ${res.status}）` }
     }
     return (await res.json()) as SyncResponse
   } catch (err) {
     return {
       ok: false,
-      message: `背景同步失敗：${err instanceof Error ? err.message : '未知錯誤'}`,
+      message: `背景同步暫時離線：${err instanceof Error ? err.message : '網路錯誤'}`,
     }
   }
 }

@@ -1,10 +1,10 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createEmptyData, createOptionalDemoData } from '../data/mockData'
 import {
   fetchFromAppsScript,
   isRemoteConfigured,
   pushAllDataToAppsScript,
-  pushSheetToAppsScript,
+  pushSheetsBatchToAppsScript,
 } from '../lib/api'
 import { getTodayISO, makeId } from '../lib/utils'
 import type {
@@ -38,6 +38,13 @@ import type {
 const STORAGE_DATA_KEY = 'jc_life_os_data_v2'
 const STORAGE_SYNC_KEY = 'jc_life_os_sync_config_v1'
 const STORAGE_THEME_KEY = 'jc_life_os_theme_v1'
+const STORAGE_DIRTY_KEY = 'jc_life_os_dirty_sheets_v1'
+
+const AUTO_PULL_INTERVAL_MS = 60_000 // 每 60 秒背景自動拉取
+const FOCUS_SYNC_COOLDOWN_MS = 10_000 // 切回分頁最短間隔 10 秒
+const WRITE_DEBOUNCE_MS = 600 // 連續修改合併為單次原子寫入
+
+export type AutoSyncState = 'unconfigured' | 'idle' | 'syncing' | 'pending' | 'error'
 
 interface ToastMessage {
   id: string
@@ -57,6 +64,9 @@ interface LifeOSContextValue {
   syncConfig: SyncConfig
   updateSyncConfig: (patch: Partial<SyncConfig>) => void
   isSyncing: boolean
+  syncState: AutoSyncState
+  syncError: string | null
+  pendingSheetCount: number
   syncNow: () => Promise<void>
   pushAllToSheets: () => Promise<void>
   syncGeminiZone: () => number
@@ -151,12 +161,33 @@ interface LifeOSContextValue {
   toggleSportsLifeDone: (id: string) => void
   resetPackingList: (bucket: 'out' | 'home') => void
 
-  // System Config (RSS sources, etc.)
+  // System Config
   upsertSystemConfig: (row: SystemConfigRow) => void
   deleteSystemConfig: (key: string) => void
 }
 
 const LifeOSContext = createContext<LifeOSContextValue | null>(null)
+
+function loadDirtySet(): Set<keyof LifeOSData> {
+  try {
+    const raw = localStorage.getItem(STORAGE_DIRTY_KEY)
+    if (raw) {
+      const arr = JSON.parse(raw) as (keyof LifeOSData)[]
+      if (Array.isArray(arr)) return new Set(arr)
+    }
+  } catch {
+    // ignore
+  }
+  return new Set()
+}
+
+function saveDirtySet(set: Set<keyof LifeOSData>) {
+  try {
+    localStorage.setItem(STORAGE_DIRTY_KEY, JSON.stringify(Array.from(set)))
+  } catch {
+    // ignore
+  }
+}
 
 export function LifeOSProvider({ children }: { children: React.ReactNode }) {
   const [activeModule, setActiveModule] = useState<ModuleId>('today')
@@ -204,19 +235,35 @@ export function LifeOSProvider({ children }: { children: React.ReactNode }) {
     }
   })
 
+  const dataRef = useRef(data)
+  dataRef.current = data
+
   const syncConfigRef = useRef(syncConfig)
   syncConfigRef.current = syncConfig
 
+  const dirtySheetsRef = useRef<Set<keyof LifeOSData>>(loadDirtySet())
+  const writeVersionRef = useRef<Record<string, number>>({})
+  const writeDebounceRef = useRef<number | null>(null)
+  const isFlushingRef = useRef(false)
+  const isPullingRef = useRef(false)
+  const lastPullTimestampRef = useRef(0)
+
+  const [pendingSheetCount, setPendingSheetCount] = useState(() => dirtySheetsRef.current.size)
   const [isSyncing, setIsSyncing] = useState(false)
+  const [syncError, setSyncError] = useState<string | null>(null)
   const [toast, setToast] = useState<ToastMessage | null>(null)
 
-  const showToast = (text: string, tone: 'default' | 'success' | 'warn' = 'default') => {
+  const showToast = useCallback((text: string, tone: 'default' | 'success' | 'warn' = 'default') => {
     const id = makeId('toast')
     setToast({ id, text, tone })
     window.setTimeout(() => {
       setToast((prev) => (prev?.id === id ? null : prev))
     }, 3200)
-  }
+  }, [])
+
+  const updateSyncConfig = useCallback((patch: Partial<SyncConfig>) => {
+    setSyncConfig((prev) => ({ ...prev, ...patch }))
+  }, [])
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', themePreset)
@@ -253,35 +300,270 @@ export function LifeOSProvider({ children }: { children: React.ReactNode }) {
     }
   }, [syncConfig])
 
-  const updateSyncConfig = (patch: Partial<SyncConfig>) => {
-    setSyncConfig((prev) => ({ ...prev, ...patch }))
-  }
-
-  const toggleThemeMode = () => {
+  const toggleThemeMode = useCallback(() => {
     setThemeMode((prev) => (prev === 'light' ? 'dark' : 'light'))
-  }
+  }, [])
 
-  const commitAndSync = (
-    updater: (prev: LifeOSData) => LifeOSData,
-    changedKeys: (keyof LifeOSData)[]
-  ) => {
-    setData((prev) => {
-      const next = updater(prev)
-      const cfg = syncConfigRef.current
-      if (isRemoteConfigured(cfg)) {
-        changedKeys.forEach((key) => {
-          void pushSheetToAppsScript(cfg, key, next[key]).then((res) => {
-            if (res.ok && res.syncedAt) {
-              updateSyncConfig({ lastSyncedAt: res.syncedAt.slice(-5) })
-            } else if (!res.ok) {
-              showToast(res.message, 'warn')
-            }
-          })
+  /**
+   * Flush all pending dirty sheets to Google Apps Script in ONE atomic batch POST.
+   * Preserves any keys modified again while the request is in flight.
+   */
+  const flushDirtySheets = useCallback(async (): Promise<boolean> => {
+    const cfg = syncConfigRef.current
+    if (!isRemoteConfigured(cfg)) return true
+    if (dirtySheetsRef.current.size === 0) return true
+    if (isFlushingRef.current) return false
+
+    isFlushingRef.current = true
+    setIsSyncing(true)
+
+    try {
+      const keysToFlush = Array.from(dirtySheetsRef.current)
+      const snapshotVersions: Record<string, number> = {}
+      const payload: Partial<LifeOSData> = {}
+
+      keysToFlush.forEach((key) => {
+        snapshotVersions[key] = writeVersionRef.current[key] || 0
+        ;(payload as Record<string, unknown>)[key] = dataRef.current[key]
+      })
+
+      const res = await pushSheetsBatchToAppsScript(cfg, payload)
+      if (res.ok) {
+        keysToFlush.forEach((key) => {
+          // Only clear dirty flag if user didn't edit this sheet again during flight
+          if ((writeVersionRef.current[key] || 0) === snapshotVersions[key]) {
+            dirtySheetsRef.current.delete(key)
+          }
         })
+        saveDirtySet(dirtySheetsRef.current)
+        setPendingSheetCount(dirtySheetsRef.current.size)
+        setSyncError(null)
+        updateSyncConfig({
+          lastSyncedAt:
+            res.syncedAt?.slice(-5) ||
+            new Date().toLocaleTimeString('zh-TW', {
+              hour12: false,
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+        })
+        // If user edited again during flight, schedule another flush automatically
+        if (dirtySheetsRef.current.size > 0) {
+          if (writeDebounceRef.current !== null) window.clearTimeout(writeDebounceRef.current)
+          writeDebounceRef.current = window.setTimeout(() => {
+            void flushDirtySheets()
+          }, WRITE_DEBOUNCE_MS)
+        }
+        return true
+      } else {
+        setSyncError(res.message)
+        return false
       }
-      return next
-    })
-  }
+    } finally {
+      isFlushingRef.current = false
+      setIsSyncing(isPullingRef.current)
+    }
+  }, [updateSyncConfig])
+
+  /**
+   * Schedule debounced automatic push after any local edit.
+   */
+  const scheduleAutoPush = useCallback(
+    (keys: (keyof LifeOSData)[]) => {
+      keys.forEach((k) => {
+        dirtySheetsRef.current.add(k)
+        writeVersionRef.current[k] = (writeVersionRef.current[k] || 0) + 1
+      })
+      saveDirtySet(dirtySheetsRef.current)
+      setPendingSheetCount(dirtySheetsRef.current.size)
+
+      if (!isRemoteConfigured(syncConfigRef.current)) return
+      if (writeDebounceRef.current !== null) {
+        window.clearTimeout(writeDebounceRef.current)
+      }
+      writeDebounceRef.current = window.setTimeout(() => {
+        writeDebounceRef.current = null
+        void flushDirtySheets()
+      }, WRITE_DEBOUNCE_MS)
+    },
+    [flushDirtySheets]
+  )
+
+  /**
+   * Pull latest state from Google Sheets (auto-flushing any pending local edits first
+   * so user changes are never overwritten).
+   */
+  const pullFromCloud = useCallback(
+    async ({ silent = true, force = false } = {}) => {
+      const cfg = syncConfigRef.current
+      if (!isRemoteConfigured(cfg)) {
+        if (!silent) {
+          showToast('尚未綁定 Apps Script 網址與通關密語，請至「覆盤與系統」設定一次即可全自動同步')
+        }
+        return
+      }
+      if (isPullingRef.current) return
+      if (!force && Date.now() - lastPullTimestampRef.current < FOCUS_SYNC_COOLDOWN_MS) return
+
+      // Flush local dirty changes BEFORE pulling cloud snapshot
+      if (dirtySheetsRef.current.size > 0) {
+        const flushed = await flushDirtySheets()
+        if (!flushed || dirtySheetsRef.current.size > 0) {
+          return
+        }
+      }
+
+      isPullingRef.current = true
+      setIsSyncing(true)
+      lastPullTimestampRef.current = Date.now()
+
+      try {
+        const res = await fetchFromAppsScript(cfg, 'read_all')
+        if (res.ok && res.data) {
+          const cloudData = res.data
+          let needsConfigBootstrap = false
+
+          setData((prev) => {
+            const merged = { ...prev }
+            ;(Object.keys(cloudData) as (keyof LifeOSData)[]).forEach((k) => {
+              // Never overwrite a sheet that became dirty while GET was in flight
+              if (dirtySheetsRef.current.has(k)) return
+              const incoming = cloudData[k]
+              if (!Array.isArray(incoming)) return
+
+              // Preserve local verified RSS list if cloud 18_System_Config is empty
+              if (k === 'systemConfig' && incoming.length === 0 && prev.systemConfig.length > 0) {
+                needsConfigBootstrap = true
+                return
+              }
+              ;(merged as Record<string, unknown>)[k] = incoming
+            })
+            return merged
+          })
+
+          if (needsConfigBootstrap) {
+            scheduleAutoPush(['systemConfig'])
+          }
+
+          setSyncError(null)
+          updateSyncConfig({
+            lastSyncedAt:
+              res.syncedAt?.slice(-5) ||
+              new Date().toLocaleTimeString('zh-TW', {
+                hour12: false,
+                hour: '2-digit',
+                minute: '2-digit',
+              }),
+          })
+
+          if ((res.geminiSyncedCount || 0) > 0) {
+            showToast(`已自動從 Gemini 專區歸類 ${res.geminiSyncedCount} 筆新資料`, 'success')
+          } else if (!silent) {
+            showToast(res.message || '雙向同步完成', 'success')
+          }
+        } else {
+          setSyncError(res.message)
+          if (!silent) showToast(res.message, 'warn')
+        }
+      } finally {
+        isPullingRef.current = false
+        setIsSyncing(isFlushingRef.current)
+      }
+    },
+    [flushDirtySheets, scheduleAutoPush, showToast, updateSyncConfig]
+  )
+
+  const syncNow = useCallback(async () => {
+    await pullFromCloud({ silent: false, force: true })
+  }, [pullFromCloud])
+
+  const pushAllToSheets = useCallback(async () => {
+    setIsSyncing(true)
+    try {
+      const res = await pushAllDataToAppsScript(syncConfigRef.current, dataRef.current)
+      if (res.ok) {
+        dirtySheetsRef.current.clear()
+        saveDirtySet(dirtySheetsRef.current)
+        setPendingSheetCount(0)
+        setSyncError(null)
+        updateSyncConfig({
+          lastSyncedAt:
+            res.syncedAt?.slice(-5) ||
+            new Date().toLocaleTimeString('zh-TW', {
+              hour12: false,
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+        })
+        showToast(res.message || '已全量上傳至 Google Sheets', 'success')
+      } else {
+        setSyncError(res.message)
+        showToast(res.message, 'warn')
+      }
+    } finally {
+      setIsSyncing(false)
+    }
+  }, [showToast, updateSyncConfig])
+
+  // Hands-free Auto-Sync Lifecycle:
+  // 1) Immediately sync whenever remote credentials become configured
+  // 2) Background poll every 60s when visible & online
+  // 3) Auto-sync on tab visibility return, window focus, and network reconnect
+  const remoteReady = isRemoteConfigured(syncConfig)
+
+  useEffect(() => {
+    if (!remoteReady) return
+
+    // Initial automatic sync right after credentials are available
+    void pullFromCloud({ silent: true, force: true })
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        void pullFromCloud({ silent: true, force: false })
+      }
+    }, AUTO_PULL_INTERVAL_MS)
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        void pullFromCloud({ silent: true, force: false })
+      } else if (document.visibilityState === 'hidden' && dirtySheetsRef.current.size > 0) {
+        void flushDirtySheets()
+      }
+    }
+
+    const onFocus = () => {
+      if (navigator.onLine) {
+        void pullFromCloud({ silent: true, force: false })
+      }
+    }
+
+    const onOnline = () => {
+      void pullFromCloud({ silent: true, force: true })
+    }
+
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    window.addEventListener('focus', onFocus)
+    window.addEventListener('online', onOnline)
+
+    return () => {
+      window.clearInterval(intervalId)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('online', onOnline)
+    }
+  }, [remoteReady, syncConfig.appsScriptUrl, syncConfig.passphrase, pullFromCloud, flushDirtySheets])
+
+  const commitAndSync = useCallback(
+    (updater: (prev: LifeOSData) => LifeOSData, changedKeys: (keyof LifeOSData)[]) => {
+      setData((prev) => {
+        const next = updater(prev)
+        dataRef.current = next
+        return next
+      })
+      scheduleAutoPush(changedKeys)
+    },
+    [scheduleAutoPush]
+  )
 
   const syncGeminiZone = (): number => {
     const pending = data.geminiZone.filter((g) => g.status === 'pending')
@@ -398,76 +680,6 @@ export function LifeOSProvider({ children }: { children: React.ReactNode }) {
     return pending.length
   }
 
-  const syncNow = async () => {
-    setIsSyncing(true)
-    try {
-      const cfg = syncConfigRef.current
-      if (isRemoteConfigured(cfg)) {
-        const res = await fetchFromAppsScript(cfg, 'read_all')
-        if (res.ok && res.data) {
-          setData((prev) => {
-            const merged = { ...prev }
-            ;(Object.keys(res.data!) as (keyof LifeOSData)[]).forEach((k) => {
-              const incoming = res.data![k]
-              if (Array.isArray(incoming)) {
-                ;(merged as Record<string, unknown>)[k] = incoming
-              }
-            })
-            return merged
-          })
-          updateSyncConfig({
-            lastSyncedAt:
-              res.syncedAt?.slice(-5) ||
-              new Date().toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit' }),
-          })
-          showToast(res.message || '已完成與 Google Sheets 雙向同步', 'success')
-        } else {
-          showToast(res.message, 'warn')
-        }
-      } else {
-        const count = syncGeminiZone()
-        updateSyncConfig({
-          lastSyncedAt: new Date().toLocaleTimeString('zh-TW', {
-            hour12: false,
-            hour: '2-digit',
-            minute: '2-digit',
-          }),
-        })
-        if (count === 0) {
-          showToast('尚未綁定 Apps Script 網址，請至「覆盤與系統」設定')
-        }
-      }
-    } finally {
-      setIsSyncing(false)
-    }
-  }
-
-  const pushAllToSheets = async () => {
-    setIsSyncing(true)
-    try {
-      const res = await pushAllDataToAppsScript(syncConfigRef.current, data)
-      if (res.ok) {
-        updateSyncConfig({
-          lastSyncedAt:
-            res.syncedAt?.slice(-5) ||
-            new Date().toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit' }),
-        })
-        showToast(res.message || '已全量上傳至 Google Sheets', 'success')
-      } else {
-        showToast(res.message, 'warn')
-      }
-    } finally {
-      setIsSyncing(false)
-    }
-  }
-
-  useEffect(() => {
-    if (syncConfigRef.current.autoSyncOnLoad && isRemoteConfigured(syncConfigRef.current)) {
-      void syncNow()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
   const addGeminiItem = (item: Omit<GeminiZoneItem, 'id' | 'status' | 'created_at'>) => {
     const entry: GeminiZoneItem = {
       ...item,
@@ -487,12 +699,22 @@ export function LifeOSProvider({ children }: { children: React.ReactNode }) {
   }
 
   const clearAllData = () => {
-    setData(createEmptyData())
-    showToast('已清空本機所有紀錄（保留預設 RSS 來源）')
+    const empty = createEmptyData()
+    setData(empty)
+    dataRef.current = empty
+    if (isRemoteConfigured(syncConfigRef.current)) {
+      scheduleAutoPush(Object.keys(empty) as (keyof LifeOSData)[])
+    }
+    showToast('已清空紀錄並自動同步')
   }
 
   const loadDemoData = () => {
-    setData(createOptionalDemoData())
+    const demo = createOptionalDemoData()
+    setData(demo)
+    dataRef.current = demo
+    if (isRemoteConfigured(syncConfigRef.current)) {
+      scheduleAutoPush(['calendar', 'tasks', 'counters'])
+    }
     showToast('已載入精簡範例資料', 'success')
   }
 
@@ -909,7 +1131,7 @@ export function LifeOSProvider({ children }: { children: React.ReactNode }) {
   const refreshRssNews = async () => {
     const cfg = syncConfigRef.current
     if (!isRemoteConfigured(cfg)) {
-      showToast('請先至「覆盤與系統」綁定 Apps Script 網址與密語，即可抓取即時中英文 RSS', 'warn')
+      showToast('請先至「覆盤與系統」綁定 Apps Script 網址與密語，即可自動抓取中英文 RSS', 'warn')
       return
     }
     setIsSyncing(true)
@@ -1172,6 +1394,16 @@ export function LifeOSProvider({ children }: { children: React.ReactNode }) {
     )
   }
 
+  const syncState: AutoSyncState = !remoteReady
+    ? 'unconfigured'
+    : isSyncing
+      ? 'syncing'
+      : syncError
+        ? 'error'
+        : pendingSheetCount > 0
+          ? 'pending'
+          : 'idle'
+
   const value = useMemo<LifeOSContextValue>(
     () => ({
       activeModule,
@@ -1185,6 +1417,9 @@ export function LifeOSProvider({ children }: { children: React.ReactNode }) {
       syncConfig,
       updateSyncConfig,
       isSyncing,
+      syncState,
+      syncError,
+      pendingSheetCount,
       syncNow,
       pushAllToSheets,
       syncGeminiZone,
@@ -1259,7 +1494,8 @@ export function LifeOSProvider({ children }: { children: React.ReactNode }) {
       upsertSystemConfig,
       deleteSystemConfig,
     }),
-    [activeModule, themePreset, themeMode, data, syncConfig, isSyncing, toast]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeModule, themePreset, themeMode, data, syncConfig, isSyncing, syncState, syncError, pendingSheetCount, toast]
   )
 
   return <LifeOSContext.Provider value={value}>{children}</LifeOSContext.Provider>
