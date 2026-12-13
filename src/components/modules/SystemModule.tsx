@@ -921,7 +921,7 @@ export function SystemModule() {
                   <code className="rounded bg-[var(--bg-surface)] px-1 py-0.5 font-mono-num text-[11px]">
                     GEMINI_API_KEY
                   </code>{' '}
-                  並貼上金鑰（預設模型 <code className="font-mono-num text-[11px]">gemini-2.5-flash</code>）。
+                  並貼上金鑰（預設模型 <code className="font-mono-num text-[11px]">gemini-3.5-flash-lite</code>）。
                 </li>
                 <li>
                   將最新的 <code className="font-mono-num text-[11px]">apps-script/Code.gs</code> 貼上並「部署 → 管理部署作業 → 建立新版本」，再按下方測試即可！

@@ -321,7 +321,7 @@ function doGet(e) {
     if (action === 'ai_status') {
       const props = PropertiesService.getScriptProperties();
       const apiKey = (props.getProperty('GEMINI_API_KEY') || '').trim();
-      const model = (props.getProperty('GEMINI_MODEL') || 'gemini-2.5-flash').trim();
+      const model = (props.getProperty('GEMINI_MODEL') || 'gemini-3.5-flash-lite').trim();
       return jsonOutput_({
         ok: true,
         configured: Boolean(apiKey),
@@ -1378,7 +1378,7 @@ function checkUpcomingReminders() {
  * 10. 站內 Gemini AI 秘書（懂「新增／修改／移動／完成／刪除」＋個人資料問答）
  *     指令碼屬性設定：
  *       GEMINI_API_KEY  = 你的 Google AI Studio API Key（免費申請）
- *       GEMINI_MODEL    = 選填，預設 gemini-2.5-flash
+ *       GEMINI_MODEL    = 選填，預設 gemini-3.5-flash-lite
  * ========================================================================== */
 
 function handleAiChat_(body) {
@@ -1392,7 +1392,7 @@ function handleAiChat_(body) {
     };
   }
 
-  const model = (props.getProperty('GEMINI_MODEL') || 'gemini-2.5-flash').trim();
+  const model = (props.getProperty('GEMINI_MODEL') || 'gemini-3.5-flash-lite').trim();
   const userMessage = String(body.message || '').trim();
   if (!userMessage) {
     return { ok: false, message: '請輸入給 AI 助理的指令或問題。' };
