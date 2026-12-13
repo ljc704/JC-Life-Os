@@ -606,13 +606,14 @@ function fetchFinanceNewsRSS() {
 
   const newRows = [];
 
-  configRows.forEach((cfg) => {
+  configRows.forEach((cfg, feedIdx) => {
     const feedUrl = String(cfg.value || '').trim();
     if (!feedUrl) return;
 
     const descParts = String(cfg.description || 'EN|RSS').split('|');
-    const lang = descParts[0] === 'ZH' ? 'ZH' : 'EN';
-    const source = descParts[1] || cfg.key;
+    const cfgLang = String(descParts[0] || '').trim().toUpperCase();
+    const defaultLang = cfgLang === 'ZH' || String(cfg.key || '').toLowerCase().includes('_zh') ? 'ZH' : 'EN';
+    const source = String(descParts[1] || descParts[0] || cfg.key).trim();
 
     try {
       const res = UrlFetchApp.fetch(feedUrl, {
@@ -643,9 +644,15 @@ function fetchFinanceNewsRSS() {
         seenKeys.add(title);
         if (link) seenKeys.add(link);
 
+        const detectedLang = /[\u4e00-\u9fff\u3400-\u4dbf]/.test(title + ' ' + summary)
+          ? 'ZH'
+          : /[A-Za-z]{3,}/.test(title)
+            ? 'EN'
+            : defaultLang;
+
         newRows.push([
-          'fn_' + Date.now() + '_' + idx,
-          lang,
+          'fn_' + Date.now() + '_' + feedIdx + '_' + idx,
+          detectedLang,
           source,
           title,
           summary,

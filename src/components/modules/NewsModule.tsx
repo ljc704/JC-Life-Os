@@ -22,6 +22,13 @@ function getSafeExternalUrl(raw: string): string | null {
   return null
 }
 
+function detectNewsLang(item: { lang?: string; title?: string; summary?: string }): 'ZH' | 'EN' {
+  const text = `${item.title || ''} ${item.summary || ''}`
+  if (/[\u4e00-\u9fff\u3400-\u4dbf]/.test(text)) return 'ZH'
+  if (/[A-Za-z]{3,}/.test(item.title || '')) return 'EN'
+  return String(item.lang || '').trim().toUpperCase() === 'ZH' ? 'ZH' : 'EN'
+}
+
 export function NewsModule() {
   const {
     data,
@@ -47,10 +54,17 @@ export function NewsModule() {
   const [evMeaning, setEvMeaning] = useState('')
   const [evContext, setEvContext] = useState('')
 
+  const normalizedNews = data.financeNews.map((n) => ({
+    ...n,
+    detectedLang: detectNewsLang(n),
+  }))
+  const zhCount = normalizedNews.filter((n) => n.detectedLang === 'ZH').length
+  const enCount = normalizedNews.filter((n) => n.detectedLang === 'EN').length
+
   const filteredNews =
     langFilter === 'ALL'
-      ? data.financeNews
-      : data.financeNews.filter((n) => n.lang === langFilter)
+      ? normalizedNews
+      : normalizedNews.filter((n) => n.detectedLang === langFilter)
 
   const filteredVocab = data.vocab.filter(
     (v) =>
@@ -79,10 +93,10 @@ export function NewsModule() {
         action={
           <div className="flex items-center gap-2">
             <Button size="sm" onClick={() => setActiveModule('system')}>
-              管理 RSS 來源
+              RSS 來源
             </Button>
             <Button size="sm" variant="primary" onClick={() => void refreshRssNews()} disabled={isSyncing}>
-              <RefreshCw className={cn('h-3.5 w-3.5', isSyncing && 'animate-spin')} /> 立即更新 RSS
+              <RefreshCw className={cn('h-3.5 w-3.5', isSyncing && 'animate-spin')} /> 更新 RSS
             </Button>
           </div>
         }
@@ -92,8 +106,8 @@ export function NewsModule() {
         active={tab}
         onChange={setTab}
         tabs={[
-          { id: 'feed', label: '自動財經快訊牆', count: data.financeNews.length },
-          { id: 'vocab', label: '財經英文生字本', count: data.vocab.length },
+          { id: 'feed', label: '財經快訊', count: data.financeNews.length },
+          { id: 'vocab', label: '英文生字本', count: data.vocab.length },
         ]}
       />
 
@@ -114,10 +128,10 @@ export function NewsModule() {
                   )}
                 >
                   {l === 'ALL'
-                    ? '全部中英文'
+                    ? `全部 (${normalizedNews.length})`
                     : l === 'ZH'
-                      ? '中文媒體（經濟日報／Yahoo股市）'
-                      : '英文媒體（CNBC／MarketWatch）'}
+                      ? `中文 (${zhCount})`
+                      : `英文 (${enCount})`}
                 </button>
               ))}
             </div>
@@ -134,7 +148,9 @@ export function NewsModule() {
                     <div>
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5">
-                          <Badge tone={item.lang === 'ZH' ? 'accent' : 'slate'}>{item.lang}</Badge>
+                          <Badge tone={item.detectedLang === 'ZH' ? 'accent' : 'slate'}>
+                            {item.detectedLang}
+                          </Badge>
                           <Badge tone="neutral">{item.source}</Badge>
                         </div>
                         <div className="flex items-center gap-1.5">
@@ -172,9 +188,9 @@ export function NewsModule() {
                           閱讀原文 <ExternalLink className="h-3 w-3" />
                         </a>
                       ) : (
-                        <span className="text-xs text-[var(--text-muted)]">無有效原文連結</span>
+                        <span className="text-xs text-[var(--text-muted)]">無有效連結</span>
                       )}
-                      {item.lang === 'EN' && (
+                      {item.detectedLang === 'EN' && (
                         <button
                           type="button"
                           onClick={() => {
