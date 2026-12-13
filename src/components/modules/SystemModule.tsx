@@ -8,6 +8,7 @@ import {
   Mail,
   Moon,
   Plus,
+  QrCode,
   RefreshCw,
   Rss,
   Search,
@@ -18,7 +19,8 @@ import {
   Trash2,
   UploadCloud,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import QRCode from 'qrcode'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Bar,
   BarChart,
@@ -30,7 +32,11 @@ import {
 } from 'recharts'
 import { useLifeOS } from '../../context/LifeOSContext'
 import { GEMINI_QUICK_COMMAND_EXAMPLE, GEMINI_ZONE_SYSTEM_PROMPT } from '../../data/geminiPrompt'
-import { setSitePassword } from '../../lib/auth'
+import {
+  doesPassphraseMatchSitePassword,
+  getSitePasswordHash,
+  setSitePassword,
+} from '../../lib/auth'
 import {
   getNotificationPermission,
   playGentleChime,
@@ -38,6 +44,7 @@ import {
   sendLocalNotification,
   type NotifPermissionState,
 } from '../../lib/notifications'
+import { buildPairingUrl } from '../../lib/pairing'
 import { addDaysISO, cn, diffDays, getTodayISO, getTodayWeekday, getWeekdayName } from '../../lib/utils'
 import {
   Badge,
@@ -92,6 +99,7 @@ export function SystemModule() {
     deleteSystemConfig,
     sendMorningBriefingNow,
     testPushNotification,
+    syncSitePasswordHash,
   } = useLifeOS()
 
   const [tab, setTab] = useState<SystemTab>('settings')
@@ -334,6 +342,51 @@ export function SystemModule() {
     showToast('已安全儲存至本機 localStorage（不會寫入 GitHub 程式碼）', 'success')
   }
 
+  // Cross-device QR pairing (PC -> S25+)
+  const [showPairQr, setShowPairQr] = useState(false)
+  const [pairQrDataUrl, setPairQrDataUrl] = useState('')
+  const [pairUrl, setPairUrl] = useState('')
+  const [passMatchesLogin, setPassMatchesLogin] = useState(true)
+  const [includeSeparatePass, setIncludeSeparatePass] = useState(true)
+  const [copiedPairLink, setCopiedPairLink] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    if (!showPairQr || !syncConfig.appsScriptUrl) {
+      setPairQrDataUrl('')
+      setPairUrl('')
+      return
+    }
+    void (async () => {
+      const same = await doesPassphraseMatchSitePassword(syncConfig.passphrase)
+      if (!active) return
+      setPassMatchesLogin(same)
+      const url = buildPairingUrl({
+        v: 1,
+        u: syncConfig.appsScriptUrl,
+        h: getSitePasswordHash() || undefined,
+        same,
+        p: !same && includeSeparatePass ? syncConfig.passphrase : undefined,
+        tp: themePreset,
+        tm: themeMode,
+      })
+      setPairUrl(url)
+      try {
+        const dataUrl = await QRCode.toDataURL(url, {
+          width: 220,
+          margin: 2,
+          color: { dark: '#2A2520', light: '#FFFFFF' },
+        })
+        if (active) setPairQrDataUrl(dataUrl)
+      } catch {
+        if (active) setPairQrDataUrl('')
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [showPairQr, syncConfig.appsScriptUrl, syncConfig.passphrase, includeSeparatePass, themePreset, themeMode])
+
   const handleUpdateSitePassword = async (e: React.FormEvent) => {
     e.preventDefault()
     if (newSitePwd.trim().length < 4) {
@@ -344,10 +397,11 @@ export function SystemModule() {
       showToast('兩次輸入的密碼不一致', 'warn')
       return
     }
-    await setSitePassword(newSitePwd.trim())
+    const hash = await setSitePassword(newSitePwd.trim())
+    syncSitePasswordHash(hash)
     setNewSitePwd('')
     setConfirmSitePwd('')
-    showToast('進站密碼已更新', 'success')
+    showToast('進站密碼已更新，並同步雜湊至雲端（電腦與手機登入密碼保持一致）', 'success')
   }
 
   const handleAddRss = (e: React.FormEvent) => {
@@ -488,10 +542,10 @@ export function SystemModule() {
           <Card>
             <h2 className="flex items-center gap-2 text-sm font-semibold">
               <KeyRound className="h-4 w-4 text-[var(--accent)]" />
-              進站密碼管理
+              進站密碼管理（電腦與手機共用同一組）
             </h2>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
-              每次開啟新分頁或點擊側邊欄鎖頭圖示時，皆需輸入此密碼解鎖（以 SHA-256 雜湊存於本機）。
+              密碼僅以 SHA-256 雜湊儲存並自動透過 Google Sheets 同步至其他裝置；改一次密碼，電腦與 S25+ 手機皆同步生效。
             </p>
             <form onSubmit={(e) => void handleUpdateSitePassword(e)} className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-12">
               <Input
@@ -601,6 +655,107 @@ export function SystemModule() {
                 </Button>
               </div>
             </form>
+
+            {/* PC <-> S25+ QR Code Quick Pairing */}
+            <div className="mt-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                    <QrCode className="h-4 w-4 text-[var(--accent)]" />
+                    電腦 ↔ S25+ 手機快速配對（免貼網址、同一組登入密碼）
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                    用 S25+ 相機掃描下方 QR Code，直接帶入同步設定並輸入與電腦相同的登入密碼，立即雙向同步。
+                  </p>
+                </div>
+                <Button
+                  id="btn-toggle-pair-qr"
+                  type="button"
+                  size="sm"
+                  variant={showPairQr ? 'ghost' : 'primary'}
+                  disabled={!syncConfig.appsScriptUrl}
+                  onClick={() => setShowPairQr((s) => !s)}
+                >
+                  <QrCode className="h-3.5 w-3.5" />
+                  {showPairQr ? '隱藏配對 QR Code' : '顯示手機配對 QR Code'}
+                </Button>
+              </div>
+
+              {!syncConfig.appsScriptUrl && (
+                <p className="mt-2 text-[11px] text-[var(--amber)]">
+                  請先在上方填入並儲存電腦的 Apps Script 網址與通關密語，即可產生 S25+ 一鍵配對碼。
+                </p>
+              )}
+
+              {showPairQr && syncConfig.appsScriptUrl && (
+                <div className="mt-4 flex flex-col items-center gap-4 border-t border-[var(--border-subtle)] pt-4 sm:flex-row sm:items-start">
+                  <div className="shrink-0 rounded-2xl border border-[var(--border-subtle)] bg-white p-3 shadow-xs">
+                    {pairQrDataUrl ? (
+                      <img
+                        src={pairQrDataUrl}
+                        alt="S25+ 手機配對 QR Code"
+                        className="h-44 w-44"
+                      />
+                    ) : (
+                      <div className="flex h-44 w-44 items-center justify-center text-xs text-[var(--text-muted)]">
+                        產生中…
+                      </div>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-2.5 text-xs text-[var(--text-secondary)]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone={passMatchesLogin ? 'sage' : 'amber'}>
+                        {passMatchesLogin
+                          ? '零明文安全配對（QR 不含密碼）'
+                          : '獨立通關密語模式'}
+                      </Badge>
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        於瀏覽器本地生成，不經過任何外部伺服器
+                      </span>
+                    </div>
+
+                    {!passMatchesLogin && (
+                      <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-[11px]">
+                        <input
+                          type="checkbox"
+                          checked={includeSeparatePass}
+                          onChange={(e) => setIncludeSeparatePass(e.target.checked)}
+                          className="accent-[var(--accent)]"
+                        />
+                        <span>同時帶入 Apps Script 通關密語（限本人手機親自掃描，掃後網址列即自動清除）</span>
+                      </label>
+                    )}
+
+                    <ol className="list-decimal space-y-1 pl-4 text-[11px] leading-relaxed">
+                      <li>拿起 S25+ 開啟相機掃描左側 QR Code（或點下方複製配對連結傳給自己）。</li>
+                      <li>手機開啟頁面後，只需輸入<strong>與電腦相同的登入密碼</strong>。</li>
+                      <li>解鎖瞬間即自動從 Google Sheets 同步電腦的全部資料，之後修改皆全自動雙向同步！</li>
+                    </ol>
+
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => {
+                          if (!pairUrl) return
+                          void navigator.clipboard.writeText(pairUrl)
+                          setCopiedPairLink(true)
+                          showToast('已複製手機配對連結（含 #pair 片段，不會送至伺服器）', 'success')
+                          window.setTimeout(() => setCopiedPairLink(false), 2000)
+                        }}
+                      >
+                        {copiedPairLink ? (
+                          <Check className="h-3.5 w-3.5 text-[var(--sage)]" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        <span>{copiedPairLink ? '已複製配對連結' : '複製手機配對連結'}</span>
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
 
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3 text-xs">
               <span className="text-[var(--text-muted)]">資料管理（預設為完全空白，無假資料）</span>

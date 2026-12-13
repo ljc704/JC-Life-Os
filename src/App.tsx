@@ -1,10 +1,11 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { AppShell } from './components/layout/AppShell'
 import { LockScreen } from './components/layout/LockScreen'
 import { LoFiProvider } from './components/layout/LoFiPlayer'
 import { TodayModule } from './components/modules/TodayModule'
 import { LifeOSProvider, useLifeOS } from './context/LifeOSContext'
-import { isSessionUnlocked, lockSession } from './lib/auth'
+import { isSessionUnlocked, lockSession, setSitePasswordHash } from './lib/auth'
+import { consumePairingFromUrl } from './lib/pairing'
 
 const CalendarModule = lazy(() =>
   import('./components/modules/CalendarModule').then((m) => ({ default: m.CalendarModule }))
@@ -85,7 +86,34 @@ function ActiveModuleView() {
 }
 
 export default function App() {
-  const [unlocked, setUnlocked] = useState(() => isSessionUnlocked())
+  const [pairVersion, setPairVersion] = useState(0)
+  const [unlocked, setUnlocked] = useState(() => {
+    const incomingPair = consumePairingFromUrl()
+    if (incomingPair) {
+      if (incomingPair.h) {
+        setSitePasswordHash(incomingPair.h)
+      }
+      lockSession()
+      return false
+    }
+    return isSessionUnlocked()
+  })
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const incomingPair = consumePairingFromUrl()
+      if (incomingPair) {
+        if (incomingPair.h) {
+          setSitePasswordHash(incomingPair.h)
+        }
+        lockSession()
+        setUnlocked(false)
+        setPairVersion((v) => v + 1)
+      }
+    }
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [])
 
   const handleLock = () => {
     lockSession()
@@ -101,7 +129,7 @@ export default function App() {
           </AppShell>
         </LoFiProvider>
       ) : (
-        <LockScreen onUnlocked={() => setUnlocked(true)} />
+        <LockScreen key={pairVersion} onUnlocked={() => setUnlocked(true)} />
       )}
     </LifeOSProvider>
   )

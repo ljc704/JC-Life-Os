@@ -6,6 +6,7 @@ import {
   pushAllDataToAppsScript,
   pushSheetsBatchToAppsScript,
 } from '../lib/api'
+import { getSitePasswordHash, setSitePasswordHash } from '../lib/auth'
 import { hapticSuccess } from '../lib/haptics'
 import { getNotificationPermission, sendLocalNotification } from '../lib/notifications'
 import { getTodayISO, getTodayWeekday, makeId } from '../lib/utils'
@@ -73,6 +74,12 @@ interface LifeOSContextValue {
   pendingSheetCount: number
   syncNow: () => Promise<void>
   pushAllToSheets: () => Promise<void>
+  adoptRemotePairing: (
+    appsScriptUrl: string,
+    passphrase: string,
+    opts?: { themePreset?: ThemePreset; themeMode?: ThemeMode }
+  ) => Promise<{ ok: boolean; message: string; cloudAuthHash?: string }>
+  syncSitePasswordHash: (hash: string) => void
   syncGeminiZone: () => number
   addGeminiItem: (item: Omit<GeminiZoneItem, 'id' | 'status' | 'created_at'>) => void
   deleteGeminiItem: (id: string) => void
@@ -450,6 +457,29 @@ export function LifeOSProvider({ children }: { children: React.ReactNode }) {
               }
               ;(merged as Record<string, unknown>)[k] = incoming
             })
+
+            // Sync cross-device login password hash (SHA-256 only, never plaintext)
+            if (!dirtySheetsRef.current.has('systemConfig')) {
+              const cloudHashRow = merged.systemConfig.find((r) => r.key === 'site_auth_hash')
+              const cloudHash = cloudHashRow?.value?.trim() || ''
+              const localHash = getSitePasswordHash() || ''
+              if (cloudHash) {
+                if (cloudHash !== localHash) {
+                  setSitePasswordHash(cloudHash)
+                }
+              } else if (localHash) {
+                merged.systemConfig = [
+                  ...merged.systemConfig,
+                  {
+                    key: 'site_auth_hash',
+                    value: localHash,
+                    description: '跨裝置同步的進站登入密碼雜湊（SHA-256，不含明文）',
+                  },
+                ]
+                needsConfigBootstrap = true
+              }
+            }
+
             return merged
           })
 
@@ -516,6 +546,105 @@ export function LifeOSProvider({ children }: { children: React.ReactNode }) {
       setIsSyncing(false)
     }
   }, [showToast, updateSyncConfig])
+
+  /**
+   * Pair a new device (e.g. Samsung S25+) with an existing PC's Google Sheets backend.
+   * Clears any local dirty queue first so empty phone state never overwrites PC data,
+   * validates credentials live against Apps Script, and hydrates all 20 sheets cleanly.
+   */
+  const adoptRemotePairing = useCallback(
+    async (
+      appsScriptUrl: string,
+      passphrase: string,
+      opts?: { themePreset?: ThemePreset; themeMode?: ThemeMode }
+    ): Promise<{ ok: boolean; message: string; cloudAuthHash?: string }> => {
+      const candidate: SyncConfig = {
+        appsScriptUrl: appsScriptUrl.trim(),
+        passphrase: passphrase.trim(),
+        lastSyncedAt: null,
+        autoSyncOnLoad: true,
+      }
+      setIsSyncing(true)
+      try {
+        const res = await fetchFromAppsScript(candidate, 'read_all')
+        if (!res.ok || !res.data) {
+          setSyncError(res.message)
+          return { ok: false, message: res.message || '無法連線至 Apps Script，請確認網址與密碼' }
+        }
+
+        // Discard any unpushed local dummy edits on this new device before hydrating cloud snapshot
+        dirtySheetsRef.current.clear()
+        saveDirtySet(dirtySheetsRef.current)
+        setPendingSheetCount(0)
+        lastPullTimestampRef.current = Date.now()
+
+        const cloudData = res.data
+        const cloudAuthHash =
+          cloudData.systemConfig?.find((r) => r.key === 'site_auth_hash')?.value?.trim() || undefined
+        if (cloudAuthHash) {
+          setSitePasswordHash(cloudAuthHash)
+        }
+
+        setData((prev) => {
+          const merged = { ...prev }
+          ;(Object.keys(cloudData) as (keyof LifeOSData)[]).forEach((k) => {
+            const incoming = cloudData[k]
+            if (!Array.isArray(incoming)) return
+            if (k === 'systemConfig' && incoming.length === 0 && prev.systemConfig.length > 0) {
+              return
+            }
+            ;(merged as Record<string, unknown>)[k] = incoming
+          })
+          return merged
+        })
+
+        if (opts?.themePreset) setThemePreset(opts.themePreset)
+        if (opts?.themeMode) setThemeMode(opts.themeMode)
+
+        const syncedAt =
+          res.syncedAt?.slice(-5) ||
+          new Date().toLocaleTimeString('zh-TW', {
+            hour12: false,
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        updateSyncConfig({
+          appsScriptUrl: candidate.appsScriptUrl,
+          passphrase: candidate.passphrase,
+          lastSyncedAt: syncedAt,
+          autoSyncOnLoad: true,
+        })
+        setSyncError(null)
+        showToast('已與電腦同步完成！電腦與手機全自動雙向同步已開啟', 'success')
+        return { ok: true, message: res.message || '同步完成', cloudAuthHash }
+      } finally {
+        setIsSyncing(false)
+      }
+    },
+    [showToast, updateSyncConfig]
+  )
+
+  const syncSitePasswordHash = useCallback(
+    (hash: string) => {
+      if (!hash) return
+      setData((prev) => {
+        const exists = prev.systemConfig.some((c) => c.key === 'site_auth_hash')
+        const row: SystemConfigRow = {
+          key: 'site_auth_hash',
+          value: hash,
+          description: '跨裝置同步的進站登入密碼雜湊（SHA-256，不含明文）',
+        }
+        return {
+          ...prev,
+          systemConfig: exists
+            ? prev.systemConfig.map((c) => (c.key === 'site_auth_hash' ? row : c))
+            : [...prev.systemConfig, row],
+        }
+      })
+      scheduleAutoPush(['systemConfig'])
+    },
+    [scheduleAutoPush]
+  )
 
   // Hands-free Auto-Sync Lifecycle:
   // 1) Immediately sync whenever remote credentials become configured
@@ -1601,6 +1730,8 @@ export function LifeOSProvider({ children }: { children: React.ReactNode }) {
       pendingSheetCount,
       syncNow,
       pushAllToSheets,
+      adoptRemotePairing,
+      syncSitePasswordHash,
       syncGeminiZone,
       addGeminiItem,
       deleteGeminiItem,

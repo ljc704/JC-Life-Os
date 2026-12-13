@@ -19,12 +19,26 @@ export async function sha256Hex(input: string): Promise<string> {
   return `fnv_${(h >>> 0).toString(16)}`
 }
 
-export function hasConfiguredPassword(): boolean {
+export function getSitePasswordHash(): string | null {
   try {
-    return Boolean(localStorage.getItem(AUTH_HASH_KEY))
+    return localStorage.getItem(AUTH_HASH_KEY)
   } catch {
-    return false
+    return null
   }
+}
+
+export function setSitePasswordHash(hash: string): void {
+  try {
+    if (hash) {
+      localStorage.setItem(AUTH_HASH_KEY, hash)
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function hasConfiguredPassword(): boolean {
+  return Boolean(getSitePasswordHash())
 }
 
 export function isSessionUnlocked(): boolean {
@@ -35,14 +49,15 @@ export function isSessionUnlocked(): boolean {
   }
 }
 
-export async function setSitePassword(password: string): Promise<void> {
+export async function setSitePassword(password: string): Promise<string> {
   const hash = await sha256Hex(password)
   localStorage.setItem(AUTH_HASH_KEY, hash)
   sessionStorage.setItem(SESSION_UNLOCK_KEY, '1')
+  return hash
 }
 
 export async function verifySitePassword(password: string): Promise<boolean> {
-  const saved = localStorage.getItem(AUTH_HASH_KEY)
+  const saved = getSitePasswordHash()
   if (!saved) return false
   const hash = await sha256Hex(password)
   if (hash === saved) {
@@ -50,6 +65,13 @@ export async function verifySitePassword(password: string): Promise<boolean> {
     return true
   }
   return false
+}
+
+export async function doesPassphraseMatchSitePassword(passphrase: string): Promise<boolean> {
+  const saved = getSitePasswordHash()
+  if (!saved || !passphrase) return false
+  const hash = await sha256Hex(passphrase)
+  return hash === saved
 }
 
 export function lockSession(): void {
