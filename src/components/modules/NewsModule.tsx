@@ -1,21 +1,51 @@
-import { ExternalLink, Plus, RefreshCw, Search } from 'lucide-react'
+import { ExternalLink, Pencil, Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useLifeOS } from '../../context/LifeOSContext'
 import { cn } from '../../lib/utils'
-import { Badge, Button, Card, EmptyState, Input, PageHeader, SubTabs } from '../ui/Primitives'
+import type { VocabItem } from '../../types/lifeos'
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  Modal,
+  PageHeader,
+  SubTabs,
+} from '../ui/Primitives'
 
 type NewsTab = 'feed' | 'vocab'
 
+function getSafeExternalUrl(raw: string): string | null {
+  const cleaned = String(raw || '').trim()
+  if (/^https?:\/\/.+/i.test(cleaned)) return cleaned
+  return null
+}
+
 export function NewsModule() {
-  const { data, simulateRssFetch, addVocab } = useLifeOS()
+  const {
+    data,
+    isSyncing,
+    refreshRssNews,
+    deleteFinanceNews,
+    addVocab,
+    updateVocab,
+    deleteVocab,
+    setActiveModule,
+  } = useLifeOS()
+
   const [tab, setTab] = useState<NewsTab>('feed')
   const [langFilter, setLangFilter] = useState<'ALL' | 'ZH' | 'EN'>('ALL')
 
-  // Vocab form & search
   const [vWord, setVWord] = useState('')
   const [vMeaning, setVMeaning] = useState('')
   const [vContext, setVContext] = useState('')
   const [vSearch, setVSearch] = useState('')
+
+  const [editVocab, setEditVocab] = useState<VocabItem | null>(null)
+  const [evWord, setEvWord] = useState('')
+  const [evMeaning, setEvMeaning] = useState('')
+  const [evContext, setEvContext] = useState('')
 
   const filteredNews =
     langFilter === 'ALL'
@@ -46,11 +76,16 @@ export function NewsModule() {
     <div>
       <PageHeader
         title="財經新聞"
-        subtitle="Apps Script 每小時定時抓取中英文財經 RSS，並整合財經英文生字本"
+        subtitle="由 Apps Script 每小時定時抓取經濟日報、Yahoo 股市、CNBC、MarketWatch RSS 並自動去重"
         action={
-          <Button size="sm" onClick={simulateRssFetch}>
-            <RefreshCw className="h-3.5 w-3.5" /> 立即更新 RSS 快訊
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button size="sm" onClick={() => setActiveModule('system')}>
+              管理 RSS 來源
+            </Button>
+            <Button size="sm" variant="primary" onClick={() => void refreshRssNews()} disabled={isSyncing}>
+              <RefreshCw className={cn('h-3.5 w-3.5', isSyncing && 'animate-spin')} /> 立即更新 RSS
+            </Button>
+          </div>
         }
       />
 
@@ -66,7 +101,7 @@ export function NewsModule() {
       {tab === 'feed' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex gap-1.5">
+            <div className="flex flex-wrap gap-1.5">
               {(['ALL', 'ZH', 'EN'] as const).map((l) => (
                 <button
                   key={l}
@@ -79,61 +114,88 @@ export function NewsModule() {
                       : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
                   )}
                 >
-                  {l === 'ALL' ? '全部中英文' : l === 'ZH' ? '中文媒體（鉅亨／經濟日報）' : '英文媒體（CNBC／MarketWatch）'}
+                  {l === 'ALL'
+                    ? '全部中英文'
+                    : l === 'ZH'
+                      ? '中文媒體（經濟日報／Yahoo股市）'
+                      : '英文媒體（CNBC／MarketWatch）'}
                 </button>
               ))}
             </div>
             <span className="text-xs text-[var(--text-muted)]">
-              資料表：`11_Finance_News` · 自動去重寫入
+              資料表：`11_Finance_News`
             </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-            {filteredNews.map((item) => (
-              <Card key={item.id} hover className="flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <Badge tone={item.lang === 'ZH' ? 'accent' : 'slate'}>{item.lang}</Badge>
-                      <Badge tone="neutral">{item.source}</Badge>
+          {filteredNews.length === 0 ? (
+            <EmptyState text="尚未抓取財經新聞。請先於「覆盤與系統」綁定 Apps Script 後，點右上角「立即更新 RSS」或等候每小時排程自動匯入。" />
+          ) : (
+            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+              {filteredNews.map((item) => {
+                const safeUrl = getSafeExternalUrl(item.url)
+                return (
+                  <Card key={item.id} hover className="flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <Badge tone={item.lang === 'ZH' ? 'accent' : 'slate'}>{item.lang}</Badge>
+                          <Badge tone="neutral">{item.source}</Badge>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
+                            {item.published_at}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => deleteFinanceNews(item.id)}
+                            className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--rust)]"
+                            aria-label="移除快訊"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                      <h3 className="mt-2.5 text-sm font-semibold leading-snug text-[var(--text-primary)]">
+                        {item.title}
+                      </h3>
+                      {item.summary && (
+                        <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+                          {item.summary}
+                        </p>
+                      )}
                     </div>
-                    <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
-                      {item.published_at}
-                    </span>
-                  </div>
-                  <h3 className="mt-2.5 text-sm font-semibold leading-snug text-[var(--text-primary)]">
-                    {item.title}
-                  </h3>
-                  <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-                    {item.summary}
-                  </p>
-                </div>
 
-                <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
-                  <a
-                    href={item.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
-                  >
-                    閱讀原文 <ExternalLink className="h-3 w-3" />
-                  </a>
-                  {item.lang === 'EN' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setVContext(item.title)
-                        setTab('vocab')
-                      }}
-                      className="cursor-pointer text-xs text-[var(--text-muted)] hover:text-[var(--accent)]"
-                    >
-                      + 隨手存生字
-                    </button>
-                  )}
-                </div>
-              </Card>
-            ))}
-          </div>
+                    <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
+                      {safeUrl ? (
+                        <a
+                          href={safeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
+                        >
+                          閱讀原文 <ExternalLink className="h-3 w-3" />
+                        </a>
+                      ) : (
+                        <span className="text-xs text-[var(--text-muted)]">無有效原文連結</span>
+                      )}
+                      {item.lang === 'EN' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setVContext(item.title)
+                            setTab('vocab')
+                          }}
+                          className="cursor-pointer text-xs text-[var(--text-muted)] hover:text-[var(--accent)]"
+                        >
+                          + 隨手存生字
+                        </button>
+                      )}
+                    </div>
+                  </Card>
+                )
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -189,9 +251,32 @@ export function NewsModule() {
                     <h4 className="font-mono-num text-sm font-semibold text-[var(--accent)]">
                       {v.word}
                     </h4>
-                    <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
-                      {v.created_at}
-                    </span>
+                    <div className="flex items-center gap-1">
+                      <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
+                        {v.created_at}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditVocab(v)
+                          setEvWord(v.word)
+                          setEvMeaning(v.meaning)
+                          setEvContext(v.context)
+                        }}
+                        className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--accent)]"
+                        aria-label="編輯生字"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteVocab(v.id)}
+                        className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--rust)]"
+                        aria-label="刪除生字"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                   <p className="mt-1.5 text-sm text-[var(--text-primary)]">{v.meaning}</p>
                   {v.context && (
@@ -205,6 +290,30 @@ export function NewsModule() {
           )}
         </div>
       )}
+
+      <Modal open={Boolean(editVocab)} title="編輯財經英文生字" onClose={() => setEditVocab(null)}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!editVocab) return
+            updateVocab(editVocab.id, {
+              word: evWord.trim(),
+              meaning: evMeaning.trim(),
+              context: evContext.trim(),
+            })
+            setEditVocab(null)
+          }}
+          className="space-y-3"
+        >
+          <Input placeholder="英文術語" value={evWord} onChange={(e) => setEvWord(e.target.value)} required />
+          <Input placeholder="中文釋義" value={evMeaning} onChange={(e) => setEvMeaning(e.target.value)} required />
+          <Input placeholder="例句語境" value={evContext} onChange={(e) => setEvContext(e.target.value)} />
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" onClick={() => setEditVocab(null)}>取消</Button>
+            <Button type="submit" variant="primary">儲存</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   )
 }

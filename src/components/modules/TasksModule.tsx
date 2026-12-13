@@ -1,11 +1,32 @@
-import { AlertCircle, CheckCircle2, Circle, Plus, Trash2 } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Circle, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useLifeOS } from '../../context/LifeOSContext'
 import { getTodayISO, isOverdue } from '../../lib/utils'
 import type { TaskItem, TaskStatus } from '../../types/lifeos'
-import { Badge, Button, Card, EmptyState, Input, PageHeader, Select, SubTabs } from '../ui/Primitives'
+import {
+  Badge,
+  Button,
+  Card,
+  CustomSelect,
+  DatePicker,
+  EmptyState,
+  Input,
+  Modal,
+  PageHeader,
+  SubTabs,
+} from '../ui/Primitives'
 
 type TaskTab = 'matrix' | 'inbox' | 'two_min' | 'waiting'
+
+const TASK_STATUS_OPTIONS = [
+  { value: 'inbox', label: '收件匣' },
+  { value: 'q1', label: 'Q1 緊急重要' },
+  { value: 'q2', label: 'Q2 重要不急' },
+  { value: 'q3', label: 'Q3 緊急不重' },
+  { value: 'q4', label: 'Q4 暫緩' },
+  { value: 'two_min', label: '兩分鐘快辦' },
+  { value: 'waiting', label: '等待回覆' },
+]
 
 const QUADRANT_META: {
   id: 'q1' | 'q2' | 'q3' | 'q4'
@@ -20,12 +41,19 @@ const QUADRANT_META: {
 ]
 
 export function TasksModule() {
-  const { data, addTask, updateTaskStatus, deleteTask } = useLifeOS()
+  const { data, addTask, updateTask, updateTaskStatus, deleteTask } = useLifeOS()
   const [tab, setTab] = useState<TaskTab>('matrix')
   const [newTitle, setNewTitle] = useState('')
   const [newStatus, setNewStatus] = useState<TaskStatus>('q1')
   const [newDue, setNewDue] = useState('')
   const [newTarget, setNewTarget] = useState('')
+
+  // Edit modal
+  const [editing, setEditing] = useState<TaskItem | null>(null)
+  const [edTitle, setEdTitle] = useState('')
+  const [edStatus, setEdStatus] = useState<TaskStatus>('q1')
+  const [edDue, setEdDue] = useState('')
+  const [edTarget, setEdTarget] = useState('')
 
   const today = getTodayISO()
 
@@ -41,6 +69,26 @@ export function TasksModule() {
     setNewTitle('')
     setNewDue('')
     setNewTarget('')
+  }
+
+  const openEdit = (t: TaskItem) => {
+    setEditing(t)
+    setEdTitle(t.title)
+    setEdStatus(t.status)
+    setEdDue(t.due_date)
+    setEdTarget(t.target)
+  }
+
+  const saveEdit = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!editing || !edTitle.trim()) return
+    updateTask(editing.id, {
+      title: edTitle.trim(),
+      status: edStatus,
+      due_date: edDue,
+      target: edTarget.trim(),
+    })
+    setEditing(null)
   }
 
   const renderTaskRow = (t: TaskItem, showQuickMove = false) => {
@@ -69,14 +117,24 @@ export function TasksModule() {
               {t.target && <Badge tone="neutral">{t.target}</Badge>}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => deleteTask(t.id)}
-            className="cursor-pointer p-1 text-[var(--text-muted)] hover:text-[var(--rust)]"
-            aria-label="刪除任務"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => openEdit(t)}
+              className="cursor-pointer rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--accent)]"
+              aria-label="編輯任務"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => deleteTask(t.id)}
+              className="cursor-pointer rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--rust)]"
+              aria-label="刪除任務"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
 
         {showQuickMove && (
@@ -110,46 +168,38 @@ export function TasksModule() {
     <div>
       <PageHeader
         title="四象限待辦"
-        subtitle="艾森豪矩陣、收件匣分類、兩分鐘快辦與委派等待清單"
+        subtitle="艾森豪矩陣、收件匣分類、兩分鐘快辦與委派等待清單（皆支援隨時編輯）"
       />
 
       {overdueTasks.length > 0 && (
         <div className="mb-4 flex items-center gap-2 rounded-xl border border-[var(--rust)]/30 bg-[var(--rust-soft)] px-4 py-2.5 text-sm text-[var(--rust)]">
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>
-            偵測到 <strong>{overdueTasks.length}</strong> 項逾期未完成任務，已自動順延至今日提醒清單。
+            偵測到 <strong>{overdueTasks.length}</strong> 項逾期未完成任務，已自動順延提醒。
           </span>
         </div>
       )}
 
-      {/* Quick Add Bar */}
       <Card className="mb-5">
         <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
           <Input
-            className="sm:col-span-5"
+            className="sm:col-span-4"
             placeholder="輸入新任務名稱…"
             value={newTitle}
             onChange={(e) => setNewTitle(e.target.value)}
             required
           />
-          <Select
-            className="sm:col-span-2"
+          <CustomSelect
+            className="sm:col-span-3"
             value={newStatus}
-            onChange={(e) => setNewStatus(e.target.value as TaskStatus)}
-          >
-            <option value="inbox">收件匣</option>
-            <option value="q1">Q1 緊急重要</option>
-            <option value="q2">Q2 重要不急</option>
-            <option value="q3">Q3 緊急不重</option>
-            <option value="q4">Q4 暫緩</option>
-            <option value="two_min">兩分鐘快辦</option>
-            <option value="waiting">等待回覆</option>
-          </Select>
-          <Input
-            type="date"
+            onChange={(v) => setNewStatus(v as TaskStatus)}
+            options={TASK_STATUS_OPTIONS}
+          />
+          <DatePicker
             className="sm:col-span-2"
             value={newDue}
-            onChange={(e) => setNewDue(e.target.value)}
+            onChange={setNewDue}
+            placeholder="截止日"
           />
           <Input
             className="sm:col-span-2"
@@ -219,12 +269,22 @@ export function TasksModule() {
               {twoMinTasks.map((t) => (
                 <div
                   key={t.id}
-                  className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5"
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5"
                 >
-                  <span className="text-sm font-medium">{t.title}</span>
-                  <Button size="sm" variant="primary" onClick={() => updateTaskStatus(t.id, 'done')}>
-                    <CheckCircle2 className="h-3.5 w-3.5" /> 立刻完成
-                  </Button>
+                  <span className="truncate text-sm font-medium">{t.title}</span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openEdit(t)}
+                      className="cursor-pointer rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--accent)]"
+                      aria-label="編輯"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    <Button size="sm" variant="primary" onClick={() => updateTaskStatus(t.id, 'done')}>
+                      <CheckCircle2 className="h-3.5 w-3.5" /> 完成
+                    </Button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -242,6 +302,50 @@ export function TasksModule() {
           )}
         </Card>
       )}
+
+      {/* Edit Task Modal */}
+      <Modal open={Boolean(editing)} title="編輯任務" onClose={() => setEditing(null)}>
+        <form onSubmit={saveEdit} className="space-y-3">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+              任務名稱
+            </label>
+            <Input value={edTitle} onChange={(e) => setEdTitle(e.target.value)} required />
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                分類／象限
+              </label>
+              <CustomSelect
+                value={edStatus}
+                onChange={(v) => setEdStatus(v as TaskStatus)}
+                options={TASK_STATUS_OPTIONS}
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                截止日期
+              </label>
+              <DatePicker value={edDue} onChange={setEdDue} />
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+              標籤或對象
+            </label>
+            <Input value={edTarget} onChange={(e) => setEdTarget(e.target.value)} />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" onClick={() => setEditing(null)}>
+              取消
+            </Button>
+            <Button type="submit" variant="primary">
+              儲存修改
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   )
 }

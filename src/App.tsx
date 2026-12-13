@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import { AppShell } from './components/layout/AppShell'
-import { WhiteNoiseProvider } from './components/layout/WhiteNoisePlayer'
+import { LockScreen } from './components/layout/LockScreen'
+import { LoFiProvider } from './components/layout/LoFiPlayer'
 import { CalendarModule } from './components/modules/CalendarModule'
 import { CountersModule } from './components/modules/CountersModule'
 import { FinanceModule } from './components/modules/FinanceModule'
@@ -15,6 +17,7 @@ import { SystemModule } from './components/modules/SystemModule'
 import { TasksModule } from './components/modules/TasksModule'
 import { TodayModule } from './components/modules/TodayModule'
 import { LifeOSProvider, useLifeOS } from './context/LifeOSContext'
+import { isSessionUnlocked, lockSession } from './lib/auth'
 
 function ActiveModuleView() {
   const { activeModule } = useLifeOS()
@@ -54,13 +57,24 @@ function ActiveModuleView() {
 }
 
 export default function App() {
+  const [unlocked, setUnlocked] = useState(() => isSessionUnlocked())
+
+  const handleLock = () => {
+    lockSession()
+    setUnlocked(false)
+  }
+
   return (
     <LifeOSProvider>
-      <WhiteNoiseProvider>
-        <AppShell>
-          <ActiveModuleView />
-        </AppShell>
-      </WhiteNoiseProvider>
+      {unlocked ? (
+        <LoFiProvider>
+          <AppShell onLock={handleLock}>
+            <ActiveModuleView />
+          </AppShell>
+        </LoFiProvider>
+      ) : (
+        <LockScreen onUnlocked={() => setUnlocked(true)} />
+      )}
     </LifeOSProvider>
   )
 }

@@ -1,27 +1,69 @@
-import { Check, Plus, Trash2 } from 'lucide-react'
+import { Check, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useLifeOS } from '../../context/LifeOSContext'
 import { cn, diffDays, getTodayISO, getWeekdayName, scoreToGPA40, scoreToGPA43 } from '../../lib/utils'
-import { Badge, Button, Card, EmptyState, Input, PageHeader, ProgressBar, Select, SubTabs } from '../ui/Primitives'
+import type { GradeRow, StudyMatrixRow } from '../../types/lifeos'
+import {
+  Badge,
+  Button,
+  Card,
+  CustomSelect,
+  EmptyState,
+  Input,
+  Modal,
+  PageHeader,
+  ProgressBar,
+  SubTabs,
+} from '../ui/Primitives'
 
 type StudyTab = 'timetable' | 'deadlines' | 'matrix' | 'gpa'
 
+const REQ_OPTIONS = [
+  { value: 'req', label: '必修' },
+  { value: 'elec', label: '選修' },
+]
+
 export function StudyModule() {
-  const { data, toggleStudyMatrixCell, addStudyMatrixRow, addGradeRow, deleteGradeRow } = useLifeOS()
+  const {
+    data,
+    setActiveModule,
+    toggleStudyMatrixCell,
+    addStudyMatrixRow,
+    updateStudyMatrixRow,
+    deleteStudyMatrixRow,
+    addGradeRow,
+    updateGradeRow,
+    deleteGradeRow,
+  } = useLifeOS()
+
   const [tab, setTab] = useState<StudyTab>('matrix')
   const [courseFilter, setCourseFilter] = useState('ALL')
 
   // Add Study Matrix chapter form
-  const [mCourse, setMCourse] = useState('機率與數理統計')
+  const [mCourse, setMCourse] = useState('')
   const [mChapter, setMChapter] = useState('')
   const [mNotes, setMNotes] = useState('')
+
+  // Edit Matrix modal
+  const [editMatrix, setEditMatrix] = useState<StudyMatrixRow | null>(null)
+  const [emCourse, setEmCourse] = useState('')
+  const [emChapter, setEmChapter] = useState('')
+  const [emNotes, setEmNotes] = useState('')
 
   // Add GPA row form
   const [gSem, setGSem] = useState('114-1')
   const [gCourse, setGCourse] = useState('')
   const [gCredits, setGCredits] = useState('3')
-  const [gScore, setGScore] = useState('88')
-  const [gReq, setGReq] = useState(true)
+  const [gScore, setGScore] = useState('85')
+  const [gReq, setGReq] = useState('req')
+
+  // Edit GPA modal
+  const [editGrade, setEditGrade] = useState<GradeRow | null>(null)
+  const [egSem, setEgSem] = useState('')
+  const [egCourse, setEgCourse] = useState('')
+  const [egCredits, setEgCredits] = useState('3')
+  const [egScore, setEgScore] = useState('85')
+  const [egReq, setEgReq] = useState('req')
 
   const today = getTodayISO()
 
@@ -50,8 +92,6 @@ export function StudyModule() {
       0
     )
     return {
-      totalChecks,
-      doneChecks,
       pct: totalChecks === 0 ? 0 : Math.round((doneChecks / totalChecks) * 100),
     }
   }, [filteredMatrix])
@@ -104,7 +144,7 @@ export function StudyModule() {
       course: gCourse.trim(),
       credits: Number(gCredits) || 3,
       score: Math.max(0, Math.min(100, Number(gScore) || 0)),
-      is_required: gReq,
+      is_required: gReq === 'req',
     })
     setGCourse('')
   }
@@ -123,7 +163,7 @@ export function StudyModule() {
           { id: 'matrix', label: '複習矩陣', count: data.studyMatrix.length },
           { id: 'timetable', label: '學期週課表' },
           { id: 'deadlines', label: '死線看板', count: deadlines.length },
-          { id: 'gpa', label: 'GPA 試算' },
+          { id: 'gpa', label: 'GPA 試算', count: data.grades.length },
         ]}
       />
 
@@ -170,53 +210,83 @@ export function StudyModule() {
               </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[640px] border-collapse text-sm">
-                <thead>
-                  <tr className="border-b border-[var(--border-subtle)] text-left text-xs text-[var(--text-muted)]">
-                    <th className="py-2.5 pr-3 font-medium">科目 / 章節</th>
-                    <th className="w-24 py-2.5 text-center font-medium">第一次讀</th>
-                    <th className="w-24 py-2.5 text-center font-medium">第二次讀</th>
-                    <th className="w-24 py-2.5 text-center font-medium">考古題</th>
-                    <th className="w-24 py-2.5 text-center font-medium">模擬考題</th>
-                    <th className="py-2.5 pl-3 font-medium">重點備註</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border-subtle)]">
-                  {filteredMatrix.map((row) => (
-                    <tr key={row.id} className="hover:bg-[var(--bg-surface-2)]/40">
-                      <td className="py-3 pr-3">
-                        <div className="text-[11px] text-[var(--text-muted)]">{row.course}</div>
-                        <div className="font-medium text-[var(--text-primary)]">{row.chapter}</div>
-                      </td>
-                      {(['read_1', 'read_2', 'past_exam', 'mock_exam'] as const).map((field) => {
-                        const checked = row[field]
-                        return (
-                          <td key={field} className="py-3 text-center">
+            {filteredMatrix.length === 0 ? (
+              <EmptyState text="尚未建立複習章節，請在下方新增科目與章節" />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[680px] border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-[var(--border-subtle)] text-left text-xs text-[var(--text-muted)]">
+                      <th className="py-2.5 pr-3 font-medium">章節</th>
+                      <th className="w-20 py-2.5 text-center font-medium">第一次讀</th>
+                      <th className="w-20 py-2.5 text-center font-medium">第二次讀</th>
+                      <th className="w-20 py-2.5 text-center font-medium">考古題</th>
+                      <th className="w-20 py-2.5 text-center font-medium">模擬考題</th>
+                      <th className="py-2.5 pl-3 font-medium">重點備註</th>
+                      <th className="w-16 py-2.5 text-right font-medium">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                    {filteredMatrix.map((row) => (
+                      <tr key={row.id} className="hover:bg-[var(--bg-surface-2)]/40">
+                        <td className="py-3 pr-3">
+                          <div className="text-[11px] text-[var(--text-muted)]">{row.course}</div>
+                          <div className="font-medium text-[var(--text-primary)]">{row.chapter}</div>
+                        </td>
+                        {(['read_1', 'read_2', 'past_exam', 'mock_exam'] as const).map((field) => {
+                          const checked = row[field]
+                          return (
+                            <td key={field} className="py-3 text-center">
+                              <button
+                                type="button"
+                                onClick={() => toggleStudyMatrixCell(row.id, field)}
+                                className={cn(
+                                  'inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border transition-colors',
+                                  checked
+                                    ? 'border-[var(--sage)] bg-[var(--sage)] text-[var(--accent-fg)]'
+                                    : 'border-[var(--border-strong)] bg-[var(--bg-canvas)] text-transparent hover:border-[var(--accent)]'
+                                )}
+                                aria-label={`${row.chapter} ${field}`}
+                              >
+                                <Check className="h-4 w-4" />
+                              </button>
+                            </td>
+                          )
+                        })}
+                        <td className="py-3 pl-3 text-xs text-[var(--text-secondary)]">
+                          {row.notes || '—'}
+                        </td>
+                        <td className="py-3 text-right">
+                          <div className="inline-flex gap-0.5">
                             <button
                               type="button"
-                              onClick={() => toggleStudyMatrixCell(row.id, field)}
-                              className={cn(
-                                'inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border transition-colors',
-                                checked
-                                  ? 'border-[var(--sage)] bg-[var(--sage)] text-[var(--accent-fg)]'
-                                  : 'border-[var(--border-strong)] bg-[var(--bg-canvas)] text-transparent hover:border-[var(--accent)]'
-                              )}
-                              aria-label={`${row.chapter} ${field}`}
+                              onClick={() => {
+                                setEditMatrix(row)
+                                setEmCourse(row.course)
+                                setEmChapter(row.chapter)
+                                setEmNotes(row.notes)
+                              }}
+                              className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--accent)]"
+                              aria-label="編輯章節"
                             >
-                              <Check className="h-4 w-4" />
+                              <Pencil className="h-3.5 w-3.5" />
                             </button>
-                          </td>
-                        )
-                      })}
-                      <td className="py-3 pl-3 text-xs text-[var(--text-secondary)]">
-                        {row.notes || '—'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                            <button
+                              type="button"
+                              onClick={() => deleteStudyMatrixRow(row.id)}
+                              className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--rust)]"
+                              aria-label="刪除章節"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </Card>
 
           <Card>
@@ -231,14 +301,14 @@ export function StudyModule() {
               />
               <Input
                 className="sm:col-span-4"
-                placeholder="章節名稱（例：Ch.5 假設檢定）"
+                placeholder="章節名稱（例：Ch.1 機率公理）"
                 value={mChapter}
                 onChange={(e) => setMChapter(e.target.value)}
                 required
               />
               <Input
                 className="sm:col-span-3"
-                placeholder="備註（選填）"
+                placeholder="重點備註（選填）"
                 value={mNotes}
                 onChange={(e) => setMNotes(e.target.value)}
               />
@@ -252,38 +322,53 @@ export function StudyModule() {
 
       {tab === 'timetable' && (
         <Card>
-          <h2 className="mb-4 text-sm font-semibold">本學期固定週課表（02_Schedule_Base）</h2>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-5">
-            {([1, 2, 3, 4, 5] as const).map((day) => {
-              const slots = data.scheduleBase.filter((s) => s.day_of_week === day)
-              return (
-                <div
-                  key={day}
-                  className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 p-3"
-                >
-                  <div className="mb-2.5 border-b border-[var(--border-subtle)] pb-2 text-center text-sm font-semibold">
-                    {getWeekdayName(day)}
-                  </div>
-                  <div className="space-y-2">
-                    {slots.map((s) => (
-                      <div
-                        key={s.id}
-                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5"
-                      >
-                        <div className="font-mono-num text-[11px] text-[var(--accent)]">
-                          {s.start_time}–{s.end_time}
-                        </div>
-                        <div className="mt-0.5 text-xs font-semibold">{s.course_name}</div>
-                        <div className="mt-1 text-[11px] text-[var(--text-muted)]">
-                          {s.room} · {s.instructor}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )
-            })}
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-sm font-semibold">本學期固定週課表（02_Schedule_Base）</h2>
+            <Button size="sm" onClick={() => setActiveModule('calendar')}>
+              前往日曆編輯課表
+            </Button>
           </div>
+          {data.scheduleBase.length === 0 ? (
+            <EmptyState text="尚未建立固定週課表，請點右上方前往日曆排程新增" />
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-5">
+              {([1, 2, 3, 4, 5] as const).map((day) => {
+                const slots = data.scheduleBase
+                  .filter((s) => s.day_of_week === day)
+                  .sort((a, b) => a.start_time.localeCompare(b.start_time))
+                return (
+                  <div
+                    key={day}
+                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 p-3"
+                  >
+                    <div className="mb-2.5 border-b border-[var(--border-subtle)] pb-2 text-center text-sm font-semibold">
+                      {getWeekdayName(day)}
+                    </div>
+                    <div className="space-y-2">
+                      {slots.length === 0 ? (
+                        <p className="py-4 text-center text-xs text-[var(--text-muted)]">無課程</p>
+                      ) : (
+                        slots.map((s) => (
+                          <div
+                            key={s.id}
+                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5"
+                          >
+                            <div className="font-mono-num text-[11px] text-[var(--accent)]">
+                              {s.start_time}–{s.end_time}
+                            </div>
+                            <div className="mt-0.5 text-xs font-semibold">{s.course_name}</div>
+                            <div className="mt-1 text-[11px] text-[var(--text-muted)]">
+                              {[s.room, s.instructor].filter(Boolean).join(' · ')}
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
         </Card>
       )}
 
@@ -361,7 +446,7 @@ export function StudyModule() {
                 onChange={(e) => setGSem(e.target.value)}
               />
               <Input
-                className="sm:col-span-4"
+                className="sm:col-span-3"
                 placeholder="課程名稱"
                 value={gCourse}
                 onChange={(e) => setGCourse(e.target.value)}
@@ -385,14 +470,12 @@ export function StudyModule() {
                 value={gScore}
                 onChange={(e) => setGScore(e.target.value)}
               />
-              <Select
-                className="sm:col-span-1"
-                value={gReq ? 'req' : 'elec'}
-                onChange={(e) => setGReq(e.target.value === 'req')}
-              >
-                <option value="req">必修</option>
-                <option value="elec">選修</option>
-              </Select>
+              <CustomSelect
+                className="sm:col-span-2"
+                value={gReq}
+                onChange={setGReq}
+                options={REQ_OPTIONS}
+              />
               <Button type="submit" variant="primary" className="sm:col-span-1">
                 <Plus className="h-4 w-4" />
               </Button>
@@ -400,54 +483,133 @@ export function StudyModule() {
           </Card>
 
           <Card>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[520px] border-collapse text-sm">
-                <thead>
-                  <tr className="border-b border-[var(--border-subtle)] text-left text-xs text-[var(--text-muted)]">
-                    <th className="py-2">學期</th>
-                    <th className="py-2">課程名稱</th>
-                    <th className="py-2 text-center">修別</th>
-                    <th className="py-2 text-right">學分</th>
-                    <th className="py-2 text-right">分數</th>
-                    <th className="py-2 text-right">等第積點 (4.3)</th>
-                    <th className="w-10 py-2" />
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border-subtle)]">
-                  {data.grades.map((g) => (
-                    <tr key={g.id}>
-                      <td className="font-mono-num py-2.5 text-xs text-[var(--text-muted)]">
-                        {g.semester}
-                      </td>
-                      <td className="py-2.5 font-medium">{g.course}</td>
-                      <td className="py-2.5 text-center">
-                        <Badge tone={g.is_required ? 'accent' : 'neutral'}>
-                          {g.is_required ? '必修' : '選修'}
-                        </Badge>
-                      </td>
-                      <td className="font-mono-num py-2.5 text-right">{g.credits}</td>
-                      <td className="font-mono-num py-2.5 text-right font-semibold">{g.score}</td>
-                      <td className="font-mono-num py-2.5 text-right text-[var(--sage)]">
-                        {scoreToGPA43(g.score).toFixed(1)}
-                      </td>
-                      <td className="py-2.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => deleteGradeRow(g.id)}
-                          className="cursor-pointer p-1 text-[var(--text-muted)] hover:text-[var(--rust)]"
-                          aria-label="刪除成績"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </td>
+            {data.grades.length === 0 ? (
+              <EmptyState text="尚未新增課程成績" />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[540px] border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-[var(--border-subtle)] text-left text-xs text-[var(--text-muted)]">
+                      <th className="py-2">學期</th>
+                      <th className="py-2">課程名稱</th>
+                      <th className="py-2 text-center">修別</th>
+                      <th className="py-2 text-right">學分</th>
+                      <th className="py-2 text-right">分數</th>
+                      <th className="py-2 text-right">4.3 積點</th>
+                      <th className="w-16 py-2 text-right">操作</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                    {data.grades.map((g) => (
+                      <tr key={g.id}>
+                        <td className="font-mono-num py-2.5 text-xs text-[var(--text-muted)]">
+                          {g.semester}
+                        </td>
+                        <td className="py-2.5 font-medium">{g.course}</td>
+                        <td className="py-2.5 text-center">
+                          <Badge tone={g.is_required ? 'accent' : 'neutral'}>
+                            {g.is_required ? '必修' : '選修'}
+                          </Badge>
+                        </td>
+                        <td className="font-mono-num py-2.5 text-right">{g.credits}</td>
+                        <td className="font-mono-num py-2.5 text-right font-semibold">{g.score}</td>
+                        <td className="font-mono-num py-2.5 text-right text-[var(--sage)]">
+                          {scoreToGPA43(g.score).toFixed(1)}
+                        </td>
+                        <td className="py-2.5 text-right">
+                          <div className="inline-flex gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditGrade(g)
+                                setEgSem(g.semester)
+                                setEgCourse(g.course)
+                                setEgCredits(String(g.credits))
+                                setEgScore(String(g.score))
+                                setEgReq(g.is_required ? 'req' : 'elec')
+                              }}
+                              className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--accent)]"
+                              aria-label="編輯成績"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteGradeRow(g.id)}
+                              className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--rust)]"
+                              aria-label="刪除成績"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </Card>
         </div>
       )}
+
+      {/* Edit Matrix Modal */}
+      <Modal open={Boolean(editMatrix)} title="編輯複習章節" onClose={() => setEditMatrix(null)}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!editMatrix) return
+            updateStudyMatrixRow(editMatrix.id, {
+              course: emCourse.trim(),
+              chapter: emChapter.trim(),
+              notes: emNotes.trim(),
+            })
+            setEditMatrix(null)
+          }}
+          className="space-y-3"
+        >
+          <Input placeholder="科目" value={emCourse} onChange={(e) => setEmCourse(e.target.value)} required />
+          <Input placeholder="章節" value={emChapter} onChange={(e) => setEmChapter(e.target.value)} required />
+          <Input placeholder="備註" value={emNotes} onChange={(e) => setEmNotes(e.target.value)} />
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" onClick={() => setEditMatrix(null)}>取消</Button>
+            <Button type="submit" variant="primary">儲存</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Grade Modal */}
+      <Modal open={Boolean(editGrade)} title="編輯成績" onClose={() => setEditGrade(null)}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!editGrade) return
+            updateGradeRow(editGrade.id, {
+              semester: egSem.trim(),
+              course: egCourse.trim(),
+              credits: Number(egCredits) || 3,
+              score: Math.max(0, Math.min(100, Number(egScore) || 0)),
+              is_required: egReq === 'req',
+            })
+            setEditGrade(null)
+          }}
+          className="space-y-3"
+        >
+          <div className="grid grid-cols-2 gap-3">
+            <Input placeholder="學期" value={egSem} onChange={(e) => setEgSem(e.target.value)} />
+            <CustomSelect value={egReq} onChange={setEgReq} options={REQ_OPTIONS} />
+          </div>
+          <Input placeholder="課程名稱" value={egCourse} onChange={(e) => setEgCourse(e.target.value)} required />
+          <div className="grid grid-cols-2 gap-3">
+            <Input type="number" placeholder="學分" value={egCredits} onChange={(e) => setEgCredits(e.target.value)} />
+            <Input type="number" placeholder="分數" value={egScore} onChange={(e) => setEgScore(e.target.value)} />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" onClick={() => setEditGrade(null)}>取消</Button>
+            <Button type="submit" variant="primary">儲存</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   )
 }

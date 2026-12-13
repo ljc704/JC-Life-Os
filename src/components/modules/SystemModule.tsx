@@ -2,15 +2,18 @@ import {
   Check,
   Copy,
   Download,
+  KeyRound,
   Lock,
   Moon,
+  Plus,
   RefreshCw,
-  RotateCcw,
+  Rss,
   Search,
   Sun,
+  Trash2,
   UploadCloud,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   Bar,
   BarChart,
@@ -22,26 +25,24 @@ import {
 } from 'recharts'
 import { useLifeOS } from '../../context/LifeOSContext'
 import { GEMINI_QUICK_COMMAND_EXAMPLE, GEMINI_ZONE_SYSTEM_PROMPT } from '../../data/geminiPrompt'
-import { cn } from '../../lib/utils'
-import { Badge, Button, Card, EmptyState, Input, PageHeader, SubTabs } from '../ui/Primitives'
+import { setSitePassword } from '../../lib/auth'
+import { addDaysISO, cn, getTodayISO } from '../../lib/utils'
+import {
+  Badge,
+  Button,
+  Card,
+  CustomSelect,
+  EmptyState,
+  Input,
+  PageHeader,
+  SubTabs,
+} from '../ui/Primitives'
 
 type SystemTab = 'weekly' | 'timeline' | 'archive' | 'settings'
 
-const WEEKLY_DATA = [
-  { day: '週一', completed: 5, focusHours: 4.5 },
-  { day: '週二', completed: 4, focusHours: 3.8 },
-  { day: '週三', completed: 6, focusHours: 5.2 },
-  { day: '週四', completed: 3, focusHours: 3.1 },
-  { day: '週五', completed: 5, focusHours: 4.4 },
-  { day: '週六', completed: 4, focusHours: 3.5 },
-  { day: '週日', completed: 3, focusHours: 2.8 },
-]
-
-const GROWTH_TIMELINE = [
-  { period: '2026 年 12 月', title: '啟動 JC Life OS 個人系統建置', detail: '確立 14 大分類、Gemini 專區自動化同步與暖米白紙感介面原型。' },
-  { period: '2026 年 11 月', title: '完成台股雙動能策略回測 v1.2', detail: '加入波動率濾網，顯著改善最大回撤並整理成研究筆記。' },
-  { period: '2026 年 10 月', title: '確立研究所推甄與專題研究方向', detail: '完成 10 篇核心文獻整理並與指導教授對齊研究架構。' },
-  { period: '2026 年 09 月', title: '建立穩定閱讀與資產月結節奏', detail: '連續 3 個月執行現金／台股／美股月度淨值追蹤與每日閱讀習慣。' },
+const LANG_OPTIONS = [
+  { value: 'ZH', label: '中文 ZH' },
+  { value: 'EN', label: '英文 EN' },
 ]
 
 export function SystemModule() {
@@ -52,12 +53,15 @@ export function SystemModule() {
     syncNow,
     pushAllToSheets,
     isSyncing,
-    resetDemoData,
+    clearAllData,
+    loadDemoData,
     themePreset,
     setThemePreset,
     themeMode,
     setThemeMode,
     showToast,
+    upsertSystemConfig,
+    deleteSystemConfig,
   } = useLifeOS()
 
   const [tab, setTab] = useState<SystemTab>('settings')
@@ -65,6 +69,28 @@ export function SystemModule() {
   const [passInput, setPassInput] = useState(syncConfig.passphrase)
   const [archiveSearch, setArchiveSearch] = useState('')
   const [copiedPrompt, setCopiedPrompt] = useState(false)
+
+  // Change site entry password
+  const [newSitePwd, setNewSitePwd] = useState('')
+  const [confirmSitePwd, setConfirmSitePwd] = useState('')
+
+  // RSS source editor
+  const [rssLang, setRssLang] = useState<'ZH' | 'EN'>('ZH')
+  const [rssName, setRssName] = useState('')
+  const [rssUrl, setRssUrl] = useState('')
+
+  const today = getTodayISO()
+
+  // Real last-7-days completed task counts (zero fake numbers!)
+  const weeklyChartData = useMemo(() => {
+    const days = []
+    for (let offset = -6; offset <= 0; offset++) {
+      const iso = addDaysISO(today, offset)
+      const completed = data.tasks.filter((t) => t.status === 'done' && t.completed_at === iso).length
+      days.push({ day: iso.slice(5), completed })
+    }
+    return days
+  }, [data.tasks, today])
 
   const completedTasks = data.tasks.filter(
     (t) =>
@@ -74,6 +100,23 @@ export function SystemModule() {
         t.target.includes(archiveSearch))
   )
 
+  const growthEvents = useMemo(() => {
+    const doneProjects = data.projects
+      .filter((p) => p.status === 'done')
+      .map((p) => ({ period: p.end_date || '已完成', title: `完成專案：${p.title}`, detail: `分類：${p.category}` }))
+    const doneMilestones = data.gradResearch
+      .filter((g) => g.status === 'done')
+      .map((g) => ({ period: g.target_date || '已完成', title: `達成里程碑：${g.milestone}`, detail: g.notes || g.track }))
+    const doneBooks = data.books
+      .filter((b) => b.status === 'done')
+      .map((b) => ({ period: b.updated_at || '已讀完', title: `讀完《${b.title}》`, detail: `共 ${b.total_pages} 頁` }))
+    return [...doneProjects, ...doneMilestones, ...doneBooks].sort((a, b) =>
+      b.period.localeCompare(a.period)
+    )
+  }, [data.projects, data.gradResearch, data.books])
+
+  const rssSources = data.systemConfig.filter((c) => c.key.startsWith('rss_'))
+
   const handleSaveConnection = (e: React.FormEvent) => {
     e.preventDefault()
     updateSyncConfig({
@@ -81,6 +124,35 @@ export function SystemModule() {
       passphrase: passInput.trim(),
     })
     showToast('已安全儲存至本機 localStorage（不會寫入 GitHub 程式碼）', 'success')
+  }
+
+  const handleUpdateSitePassword = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (newSitePwd.trim().length < 4) {
+      showToast('新密碼至少需要 4 個字元', 'warn')
+      return
+    }
+    if (newSitePwd.trim() !== confirmSitePwd.trim()) {
+      showToast('兩次輸入的密碼不一致', 'warn')
+      return
+    }
+    await setSitePassword(newSitePwd.trim())
+    setNewSitePwd('')
+    setConfirmSitePwd('')
+    showToast('進站密碼已更新', 'success')
+  }
+
+  const handleAddRss = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!rssName.trim() || !rssUrl.trim()) return
+    const key = `rss_${rssLang.toLowerCase()}_${Date.now().toString(36)}`
+    upsertSystemConfig({
+      key,
+      value: rssUrl.trim(),
+      description: `${rssLang}|${rssName.trim()}`,
+    })
+    setRssName('')
+    setRssUrl('')
   }
 
   const handleExportJson = () => {
@@ -104,16 +176,16 @@ export function SystemModule() {
     <div>
       <PageHeader
         title="覆盤與系統"
-        subtitle="每週統計、成長時間軸、歷史已完成庫、安全同步連線與主題外觀切換"
+        subtitle="密碼安全管理、RSS 來源設定、Google Sheets 雙向同步、主題切換與歷史覆盤"
       />
 
       <SubTabs
         active={tab}
         onChange={setTab}
         tabs={[
-          { id: 'settings', label: '同步設定與主題' },
+          { id: 'settings', label: '安全、同步與主題' },
           { id: 'weekly', label: '每週自動統計' },
-          { id: 'timeline', label: '成長時間軸' },
+          { id: 'timeline', label: '成長時間軸', count: growthEvents.length },
           { id: 'archive', label: '歷史已完成庫', count: completedTasks.length },
         ]}
       />
@@ -204,6 +276,38 @@ export function SystemModule() {
             </div>
           </Card>
 
+          {/* Site Entry Password Manager */}
+          <Card>
+            <h2 className="flex items-center gap-2 text-sm font-semibold">
+              <KeyRound className="h-4 w-4 text-[var(--accent)]" />
+              進站密碼管理
+            </h2>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              每次開啟新分頁或點擊側邊欄鎖頭圖示時，皆需輸入此密碼解鎖（以 SHA-256 雜湊存於本機）。
+            </p>
+            <form onSubmit={(e) => void handleUpdateSitePassword(e)} className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+              <Input
+                type="password"
+                className="sm:col-span-5"
+                placeholder="輸入新密碼（至少 4 碼）"
+                value={newSitePwd}
+                onChange={(e) => setNewSitePwd(e.target.value)}
+                required
+              />
+              <Input
+                type="password"
+                className="sm:col-span-5"
+                placeholder="再次確認新密碼"
+                value={confirmSitePwd}
+                onChange={(e) => setConfirmSitePwd(e.target.value)}
+                required
+              />
+              <Button type="submit" variant="primary" className="sm:col-span-2">
+                更新密碼
+              </Button>
+            </form>
+          </Card>
+
           {/* Security Isolated Apps Script Config */}
           <Card>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -213,11 +317,11 @@ export function SystemModule() {
                   Google Sheets + Apps Script 安全連線設定
                 </h2>
                 <p className="mt-1 text-xs text-[var(--text-muted)]">
-                  本系統程式碼完全不含試算表網址或金鑰；所有憑證皆僅存於此裝置瀏覽器的 `localStorage`。
+                  憑證僅存於此裝置瀏覽器的 localStorage，絕不寫入公開 GitHub 程式碼。
                 </p>
               </div>
               <Badge tone={syncConfig.appsScriptUrl && syncConfig.passphrase ? 'sage' : 'amber'}>
-                {syncConfig.appsScriptUrl && syncConfig.passphrase ? '已綁定雲端端點' : '本機展示模式'}
+                {syncConfig.appsScriptUrl && syncConfig.passphrase ? '已綁定雲端端點' : '尚未綁定'}
               </Badge>
             </div>
 
@@ -235,11 +339,11 @@ export function SystemModule() {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  自訂通關密語（Passphrase，與後端 Apps Script 一致）
+                  自訂通關密語（與 Apps Script 指令碼屬性 LIFE_OS_PASSPHRASE 一致）
                 </label>
                 <Input
                   type="password"
-                  placeholder="輸入你設定的私人通關密語…"
+                  placeholder="輸入你的通關密語…"
                   value={passInput}
                   onChange={(e) => setPassInput(e.target.value)}
                 />
@@ -263,22 +367,84 @@ export function SystemModule() {
                 <Button type="button" onClick={handleExportJson}>
                   <Download className="h-3.5 w-3.5" /> 匯出 JSON 備份
                 </Button>
-                <Button type="button" variant="ghost" onClick={resetDemoData}>
-                  <RotateCcw className="h-3.5 w-3.5" /> 重置示範資料
-                </Button>
               </div>
             </form>
 
-            <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 text-xs leading-relaxed text-[var(--text-secondary)]">
-              <div className="font-semibold text-[var(--text-primary)]">
-                Google Apps Script 快速綁定步驟（對應倉庫內的 apps-script/Code.gs）：
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3 text-xs">
+              <span className="text-[var(--text-muted)]">資料管理（預設為完全空白，無假資料）</span>
+              <div className="flex gap-2">
+                <Button size="sm" variant="ghost" onClick={loadDemoData}>
+                  載入 3 筆極簡範例
+                </Button>
+                <Button size="sm" variant="danger" onClick={clearAllData}>
+                  清空本機全部紀錄
+                </Button>
               </div>
-              <ol className="mt-1.5 list-decimal space-y-1 pl-4">
-                <li>建立私人試算表 <code>JC_Life_OS_DB</code> → 上方「擴充功能 → Apps Script」貼入 <code>Code.gs</code>。</li>
-                <li>至左側「專案設定 → 指令碼屬性」新增 <code>LIFE_OS_PASSPHRASE</code>（設定你的通關密語）。</li>
-                <li>執行 <code>setupSheets</code>（一鍵建立全部工作表）與 <code>setupHourlyRssTrigger</code>（每小時財經 RSS 排程）。</li>
-                <li>右上角「部署 → 新增部署作業 → 網頁應用程式」（執行身分：我、存取：所有人），將網址貼到上方即完成！</li>
-              </ol>
+            </div>
+          </Card>
+
+          {/* Editable RSS Sources (18_System_Config) */}
+          <Card>
+            <h2 className="flex items-center gap-2 text-sm font-semibold">
+              <Rss className="h-4 w-4 text-[var(--amber)]" />
+              財經新聞 RSS 來源管理（18_System_Config）
+            </h2>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              已內建實測可用的 4 個中英文財經 RSS；可自由新增或移除，並同步至 Google Sheets 供排程抓取。
+            </p>
+
+            <form onSubmit={handleAddRss} className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+              <CustomSelect
+                className="sm:col-span-2"
+                value={rssLang}
+                onChange={(v) => setRssLang(v as 'ZH' | 'EN')}
+                options={LANG_OPTIONS}
+              />
+              <Input
+                className="sm:col-span-3"
+                placeholder="媒體名稱（例：工商時報）"
+                value={rssName}
+                onChange={(e) => setRssName(e.target.value)}
+                required
+              />
+              <Input
+                type="url"
+                className="sm:col-span-5"
+                placeholder="RSS XML 網址（https://…）"
+                value={rssUrl}
+                onChange={(e) => setRssUrl(e.target.value)}
+                required
+              />
+              <Button type="submit" variant="primary" className="sm:col-span-2">
+                <Plus className="h-4 w-4" /> 加入來源
+              </Button>
+            </form>
+
+            <div className="mt-3 divide-y divide-[var(--border-subtle)]">
+              {rssSources.map((src) => {
+                const [lang, label] = src.description.split('|')
+                return (
+                  <div key={src.key} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <Badge tone={lang === 'ZH' ? 'accent' : 'slate'}>{lang || 'RSS'}</Badge>
+                        <span className="font-semibold text-[var(--text-primary)]">{label || src.key}</span>
+                      </div>
+                      <div className="font-mono-num mt-1 truncate text-[11px] text-[var(--text-muted)]">
+                        {src.value}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => deleteSystemConfig(src.key)}
+                      className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--rust)]"
+                      aria-label="移除 RSS 來源"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )
+              })}
             </div>
           </Card>
 
@@ -313,12 +479,16 @@ export function SystemModule() {
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <Card>
-              <div className="text-xs text-[var(--text-muted)]">本週完成任務</div>
-              <div className="font-mono-num mt-1 text-2xl font-bold text-[var(--sage)]">30 件</div>
+              <div className="text-xs text-[var(--text-muted)]">近 7 天完成任務</div>
+              <div className="font-mono-num mt-1 text-2xl font-bold text-[var(--sage)]">
+                {weeklyChartData.reduce((s, d) => s + d.completed, 0)} 件
+              </div>
             </Card>
             <Card>
-              <div className="text-xs text-[var(--text-muted)]">累積專注時數</div>
-              <div className="font-mono-num mt-1 text-2xl font-bold text-[var(--accent)]">27.3 hr</div>
+              <div className="text-xs text-[var(--text-muted)]">待處理任務</div>
+              <div className="font-mono-num mt-1 text-2xl font-bold text-[var(--accent)]">
+                {data.tasks.filter((t) => t.status !== 'done').length} 件
+              </div>
             </Card>
             <Card>
               <div className="text-xs text-[var(--text-muted)]">在讀書籍</div>
@@ -335,13 +505,13 @@ export function SystemModule() {
           </div>
 
           <Card>
-            <h2 className="mb-4 text-sm font-semibold">本週每日任務完成與專注趨勢</h2>
+            <h2 className="mb-4 text-sm font-semibold">近 7 天每日實際完成任務統計</h2>
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={WEEKLY_DATA}>
+                <BarChart data={weeklyChartData}>
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" />
                   <XAxis dataKey="day" tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
-                  <YAxis tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
                   <Tooltip
                     contentStyle={{
                       backgroundColor: 'var(--bg-surface)',
@@ -351,7 +521,6 @@ export function SystemModule() {
                     }}
                   />
                   <Bar dataKey="completed" name="完成任務數" fill="#8A5A3B" radius={[6, 6, 0, 0]} />
-                  <Bar dataKey="focusHours" name="專注時數 (hr)" fill="#4A6F5A" radius={[6, 6, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -361,19 +530,23 @@ export function SystemModule() {
 
       {tab === 'timeline' && (
         <Card>
-          <h2 className="mb-4 text-sm font-semibold">每月與年度個人成長時間軸</h2>
-          <div className="space-y-5 border-l-2 border-[var(--border-strong)] pl-5">
-            {GROWTH_TIMELINE.map((ev) => (
-              <div key={ev.period} className="relative">
-                <span className="absolute top-1.5 -left-[27px] h-2.5 w-2.5 rounded-full bg-[var(--accent)] ring-4 ring-[var(--bg-surface)]" />
-                <div className="font-mono-num text-xs text-[var(--accent)]">{ev.period}</div>
-                <h3 className="mt-0.5 text-sm font-semibold">{ev.title}</h3>
-                <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
-                  {ev.detail}
-                </p>
-              </div>
-            ))}
-          </div>
+          <h2 className="mb-4 text-sm font-semibold">個人成長時間軸（自動彙整已完成專案、里程碑與書籍）</h2>
+          {growthEvents.length === 0 ? (
+            <EmptyState text="當你完成專案、升學里程碑或讀完書籍時，將自動紀錄於個人成長時間軸" />
+          ) : (
+            <div className="space-y-5 border-l-2 border-[var(--border-strong)] pl-5">
+              {growthEvents.map((ev, idx) => (
+                <div key={`${ev.period}-${idx}`} className="relative">
+                  <span className="absolute top-1.5 -left-[27px] h-2.5 w-2.5 rounded-full bg-[var(--accent)] ring-4 ring-[var(--bg-surface)]" />
+                  <div className="font-mono-num text-xs text-[var(--accent)]">{ev.period}</div>
+                  <h3 className="mt-0.5 text-sm font-semibold">{ev.title}</h3>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                    {ev.detail}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
         </Card>
       )}
 
@@ -393,7 +566,7 @@ export function SystemModule() {
           </div>
 
           {completedTasks.length === 0 ? (
-            <EmptyState text="找不到符合的已完成紀錄" />
+            <EmptyState text="尚未有已完成的任務紀錄" />
           ) : (
             <div className="divide-y divide-[var(--border-subtle)]">
               {completedTasks.map((t) => (

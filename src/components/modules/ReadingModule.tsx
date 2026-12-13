@@ -1,9 +1,20 @@
-import { Plus, Quote, Search } from 'lucide-react'
+import { Pencil, Plus, Quote, Search, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useLifeOS } from '../../context/LifeOSContext'
 import { cn } from '../../lib/utils'
-import type { BookStatus } from '../../types/lifeos'
-import { Badge, Button, Card, EmptyState, Input, PageHeader, ProgressBar, Select, SubTabs } from '../ui/Primitives'
+import type { BookItem, BookStatus, QuoteItem } from '../../types/lifeos'
+import {
+  Badge,
+  Button,
+  Card,
+  CustomSelect,
+  EmptyState,
+  Input,
+  Modal,
+  PageHeader,
+  ProgressBar,
+  SubTabs,
+} from '../ui/Primitives'
 
 type ReadingTab = 'books' | 'quotes'
 
@@ -14,21 +25,47 @@ const STATUS_META: Record<BookStatus, { label: string; tone: 'neutral' | 'accent
   hold: { label: '擱置', tone: 'amber' },
 }
 
+const BOOK_STATUS_OPTIONS = [
+  { value: 'reading', label: '在讀' },
+  { value: 'want', label: '想讀' },
+  { value: 'done', label: '已讀完' },
+  { value: 'hold', label: '擱置' },
+]
+
 export function ReadingModule() {
-  const { data, addBook, updateBookProgress, addQuote } = useLifeOS()
+  const {
+    data,
+    addBook,
+    updateBook,
+    updateBookProgress,
+    deleteBook,
+    addQuote,
+    updateQuote,
+    deleteQuote,
+  } = useLifeOS()
+
   const [tab, setTab] = useState<ReadingTab>('books')
   const [statusFilter, setStatusFilter] = useState<BookStatus | 'all'>('all')
 
-  // Add book form (純書名與頁數進度條)
   const [bTitle, setBTitle] = useState('')
   const [bStatus, setBStatus] = useState<BookStatus>('reading')
-  const [bTotal, setBTotal] = useState('320')
+  const [bTotal, setBTotal] = useState('300')
 
-  // Quotes state
+  const [editBook, setEditBook] = useState<BookItem | null>(null)
+  const [ebTitle, setEbTitle] = useState('')
+  const [ebStatus, setEbStatus] = useState<BookStatus>('reading')
+  const [ebCurrent, setEbCurrent] = useState('0')
+  const [ebTotal, setEbTotal] = useState('300')
+
   const [qSearch, setQSearch] = useState('')
   const [qText, setQText] = useState('')
   const [qSource, setQSource] = useState('')
-  const [qTag, setQTag] = useState('思考')
+  const [qTag, setQTag] = useState('')
+
+  const [editQuote, setEditQuote] = useState<QuoteItem | null>(null)
+  const [eqText, setEqText] = useState('')
+  const [eqSource, setEqSource] = useState('')
+  const [eqTag, setEqTag] = useState('')
 
   const filteredBooks =
     statusFilter === 'all' ? data.books : data.books.filter((b) => b.status === statusFilter)
@@ -63,6 +100,7 @@ export function ReadingModule() {
     })
     setQText('')
     setQSource('')
+    setQTag('')
   }
 
   return (
@@ -92,16 +130,12 @@ export function ReadingModule() {
                 onChange={(e) => setBTitle(e.target.value)}
                 required
               />
-              <Select
+              <CustomSelect
                 className="sm:col-span-2"
                 value={bStatus}
-                onChange={(e) => setBStatus(e.target.value as BookStatus)}
-              >
-                <option value="reading">在讀</option>
-                <option value="want">想讀</option>
-                <option value="done">已讀完</option>
-                <option value="hold">擱置</option>
-              </Select>
+                onChange={(v) => setBStatus(v as BookStatus)}
+                options={BOOK_STATUS_OPTIONS}
+              />
               <Input
                 type="number"
                 className="sm:col-span-2"
@@ -126,7 +160,7 @@ export function ReadingModule() {
                   'cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium',
                   statusFilter === st
                     ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
+                    : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
                 )}
               >
                 {st === 'all' ? '全部' : STATUS_META[st].label}
@@ -134,63 +168,88 @@ export function ReadingModule() {
             ))}
           </div>
 
-          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-            {filteredBooks.map((book) => {
-              const pct = Math.round((book.current_page / Math.max(1, book.total_pages)) * 100)
-              const meta = STATUS_META[book.status]
-              return (
-                <Card key={book.id}>
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="text-base font-semibold text-[var(--text-primary)]">
-                      {book.title}
-                    </h3>
-                    <Select
-                      value={book.status}
-                      onChange={(e) =>
-                        updateBookProgress(book.id, book.current_page, e.target.value as BookStatus)
-                      }
-                      className="px-2 py-1 text-xs"
-                    >
-                      <option value="reading">在讀</option>
-                      <option value="want">想讀</option>
-                      <option value="done">已讀完</option>
-                      <option value="hold">擱置</option>
-                    </Select>
-                  </div>
+          {filteredBooks.length === 0 ? (
+            <EmptyState text="尚無書籍紀錄" />
+          ) : (
+            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+              {filteredBooks.map((book) => {
+                const pct = Math.round((book.current_page / Math.max(1, book.total_pages)) * 100)
+                const meta = STATUS_META[book.status]
+                return (
+                  <Card key={book.id}>
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="text-base font-semibold text-[var(--text-primary)]">
+                        {book.title}
+                      </h3>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <CustomSelect
+                          className="w-24"
+                          size="sm"
+                          value={book.status}
+                          onChange={(v) =>
+                            updateBookProgress(book.id, book.current_page, v as BookStatus)
+                          }
+                          options={BOOK_STATUS_OPTIONS}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditBook(book)
+                            setEbTitle(book.title)
+                            setEbStatus(book.status)
+                            setEbCurrent(String(book.current_page))
+                            setEbTotal(String(book.total_pages))
+                          }}
+                          className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--accent)]"
+                          aria-label="編輯書籍"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteBook(book.id)}
+                          className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--rust)]"
+                          aria-label="刪除書籍"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
 
-                  <div className="mt-3 space-y-1.5">
-                    <div className="font-mono-num flex items-center justify-between text-xs text-[var(--text-muted)]">
-                      <span>
-                        目前頁數 {book.current_page} / {book.total_pages} 頁
+                    <div className="mt-3 space-y-1.5">
+                      <div className="font-mono-num flex items-center justify-between text-xs text-[var(--text-muted)]">
+                        <span>
+                          目前頁數 {book.current_page} / {book.total_pages} 頁
+                        </span>
+                        <Badge tone={meta.tone}>{pct}%</Badge>
+                      </div>
+                      <ProgressBar value={pct} tone={book.status === 'done' ? 'sage' : 'accent'} />
+                    </div>
+
+                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
+                      <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
+                        更新：{book.updated_at}
                       </span>
-                      <Badge tone={meta.tone}>{pct}%</Badge>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          onClick={() => updateBookProgress(book.id, book.current_page + 10)}
+                        >
+                          +10 頁
+                        </Button>
+                        <Button
+                          size="sm"
+                          onClick={() => updateBookProgress(book.id, book.current_page + 25)}
+                        >
+                          +25 頁
+                        </Button>
+                      </div>
                     </div>
-                    <ProgressBar value={pct} tone={book.status === 'done' ? 'sage' : 'accent'} />
-                  </div>
-
-                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
-                    <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
-                      更新：{book.updated_at}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <Button
-                        size="sm"
-                        onClick={() => updateBookProgress(book.id, book.current_page + 10)}
-                      >
-                        +10 頁
-                      </Button>
-                      <Button
-                        size="sm"
-                        onClick={() => updateBookProgress(book.id, book.current_page + 25)}
-                      >
-                        +25 頁
-                      </Button>
-                    </div>
-                  </div>
-                </Card>
-              )
-            })}
-          </div>
+                  </Card>
+                )
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -235,16 +294,41 @@ export function ReadingModule() {
           </div>
 
           {filteredQuotes.length === 0 ? (
-            <EmptyState text="找不到符合條件的佳句" />
+            <EmptyState text="尚未收藏佳句或查無符合項目" />
           ) : (
             <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
               {filteredQuotes.map((q) => (
                 <Card key={q.id} className="flex flex-col justify-between">
-                  <div className="flex items-start gap-2.5">
-                    <Quote className="mt-1 h-4 w-4 shrink-0 text-[var(--accent)]" />
-                    <p className="font-serif-editorial text-sm leading-relaxed text-[var(--text-primary)]">
-                      「{q.quote}」
-                    </p>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2.5">
+                      <Quote className="mt-1 h-4 w-4 shrink-0 text-[var(--accent)]" />
+                      <p className="font-serif-editorial text-sm leading-relaxed text-[var(--text-primary)]">
+                        「{q.quote}」
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditQuote(q)
+                          setEqText(q.quote)
+                          setEqSource(q.source)
+                          setEqTag(q.tag)
+                        }}
+                        className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--accent)]"
+                        aria-label="編輯佳句"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteQuote(q.id)}
+                        className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--rust)]"
+                        aria-label="刪除佳句"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                   <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-xs text-[var(--text-muted)]">
                     <span>— {q.source}</span>
@@ -256,6 +340,74 @@ export function ReadingModule() {
           )}
         </div>
       )}
+
+      {/* Edit Book Modal */}
+      <Modal open={Boolean(editBook)} title="編輯書籍與頁數" onClose={() => setEditBook(null)}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!editBook) return
+            const total = Math.max(1, Number(ebTotal) || 1)
+            const cur = Math.max(0, Math.min(total, Number(ebCurrent) || 0))
+            updateBook(editBook.id, {
+              title: ebTitle.trim(),
+              status: ebStatus,
+              current_page: cur,
+              total_pages: total,
+            })
+            setEditBook(null)
+          }}
+          className="space-y-3"
+        >
+          <Input placeholder="書名" value={ebTitle} onChange={(e) => setEbTitle(e.target.value)} required />
+          <CustomSelect
+            value={ebStatus}
+            onChange={(v) => setEbStatus(v as BookStatus)}
+            options={BOOK_STATUS_OPTIONS}
+          />
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-xs text-[var(--text-muted)]">目前頁數</label>
+              <Input type="number" min={0} value={ebCurrent} onChange={(e) => setEbCurrent(e.target.value)} />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs text-[var(--text-muted)]">總頁數</label>
+              <Input type="number" min={1} value={ebTotal} onChange={(e) => setEbTotal(e.target.value)} />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" onClick={() => setEditBook(null)}>取消</Button>
+            <Button type="submit" variant="primary">儲存</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Quote Modal */}
+      <Modal open={Boolean(editQuote)} title="編輯佳句" onClose={() => setEditQuote(null)}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!editQuote) return
+            updateQuote(editQuote.id, {
+              quote: eqText.trim(),
+              source: eqSource.trim(),
+              tag: eqTag.trim(),
+            })
+            setEditQuote(null)
+          }}
+          className="space-y-3"
+        >
+          <Input value={eqText} onChange={(e) => setEqText(e.target.value)} required />
+          <div className="grid grid-cols-2 gap-3">
+            <Input placeholder="出處" value={eqSource} onChange={(e) => setEqSource(e.target.value)} />
+            <Input placeholder="標籤" value={eqTag} onChange={(e) => setEqTag(e.target.value)} />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" onClick={() => setEditQuote(null)}>取消</Button>
+            <Button type="submit" variant="primary">儲存</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   )
 }

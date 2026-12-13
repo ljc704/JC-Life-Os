@@ -1,9 +1,20 @@
-import { Plus } from 'lucide-react'
+import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useLifeOS } from '../../context/LifeOSContext'
 import { addDaysISO, diffDays, getTodayISO } from '../../lib/utils'
 import type { GradResearchItem } from '../../types/lifeos'
-import { Badge, Button, Card, EmptyState, Input, PageHeader, ProgressBar, SubTabs } from '../ui/Primitives'
+import {
+  Badge,
+  Button,
+  Card,
+  DatePicker,
+  EmptyState,
+  Input,
+  Modal,
+  PageHeader,
+  ProgressBar,
+  SubTabs,
+} from '../ui/Primitives'
 
 type TrackTab = '研究所備考' | '研究計畫' | '證照與檢定'
 
@@ -14,13 +25,24 @@ const STATUS_LABEL: Record<GradResearchItem['status'], { text: string; tone: 'ne
 }
 
 export function ResearchModule() {
-  const { data, addGradResearch, cycleGradResearchStatus } = useLifeOS()
+  const {
+    data,
+    addGradResearch,
+    updateGradResearch,
+    deleteGradResearch,
+    cycleGradResearchStatus,
+  } = useLifeOS()
   const [tab, setTab] = useState<TrackTab>('研究所備考')
   const today = getTodayISO()
 
   const [milestone, setMilestone] = useState('')
   const [targetDate, setTargetDate] = useState(addDaysISO(today, 30))
   const [notes, setNotes] = useState('')
+
+  const [editing, setEditing] = useState<GradResearchItem | null>(null)
+  const [edMilestone, setEdMilestone] = useState('')
+  const [edDate, setEdDate] = useState('')
+  const [edNotes, setEdNotes] = useState('')
 
   const items = data.gradResearch.filter((g) => g.track === tab)
   const doneCount = items.filter((i) => i.status === 'done').length
@@ -86,12 +108,7 @@ export function ResearchModule() {
             onChange={(e) => setMilestone(e.target.value)}
             required
           />
-          <Input
-            type="date"
-            className="sm:col-span-2"
-            value={targetDate}
-            onChange={(e) => setTargetDate(e.target.value)}
-          />
+          <DatePicker className="sm:col-span-2" value={targetDate} onChange={setTargetDate} />
           <Input
             className="sm:col-span-3"
             placeholder="備考策略或備註"
@@ -138,16 +155,45 @@ export function ResearchModule() {
                   )}
                 </div>
 
-                <div className="text-right">
-                  <div className="font-mono-num text-sm font-semibold text-[var(--accent)]">
-                    {item.status === 'done'
-                      ? '已達成'
-                      : days >= 0
-                        ? `剩 ${days} 天`
-                        : `已過 ${Math.abs(days)} 天`}
+                <div className="flex items-center gap-3">
+                  <div className="text-right">
+                    <div className="font-mono-num text-sm font-semibold text-[var(--accent)]">
+                      {item.status === 'done'
+                        ? '已達成'
+                        : item.target_date
+                          ? days >= 0
+                            ? `剩 ${days} 天`
+                            : `已過 ${Math.abs(days)} 天`
+                          : '無期限'}
+                    </div>
+                    {item.target_date && (
+                      <div className="font-mono-num text-[11px] text-[var(--text-muted)]">
+                        目標 {item.target_date}
+                      </div>
+                    )}
                   </div>
-                  <div className="font-mono-num text-[11px] text-[var(--text-muted)]">
-                    目標 {item.target_date}
+                  <div className="flex gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditing(item)
+                        setEdMilestone(item.milestone)
+                        setEdDate(item.target_date)
+                        setEdNotes(item.notes)
+                      }}
+                      className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--accent)]"
+                      aria-label="編輯里程碑"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteGradResearch(item.id)}
+                      className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--rust)]"
+                      aria-label="刪除里程碑"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </div>
               </Card>
@@ -155,6 +201,30 @@ export function ResearchModule() {
           })}
         </div>
       )}
+
+      <Modal open={Boolean(editing)} title="編輯里程碑" onClose={() => setEditing(null)}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!editing) return
+            updateGradResearch(editing.id, {
+              milestone: edMilestone.trim(),
+              target_date: edDate,
+              notes: edNotes.trim(),
+            })
+            setEditing(null)
+          }}
+          className="space-y-3"
+        >
+          <Input value={edMilestone} onChange={(e) => setEdMilestone(e.target.value)} required />
+          <DatePicker value={edDate} onChange={setEdDate} />
+          <Input placeholder="備註" value={edNotes} onChange={(e) => setEdNotes(e.target.value)} />
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" onClick={() => setEditing(null)}>取消</Button>
+            <Button type="submit" variant="primary">儲存</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   )
 }

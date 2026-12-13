@@ -1,13 +1,36 @@
-import { AlertTriangle, CheckCircle2, Plus } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useLifeOS } from '../../context/LifeOSContext'
 import { diffDays, getTodayISO } from '../../lib/utils'
-import { Badge, Button, Card, EmptyState, Input, PageHeader, Select, SubTabs } from '../ui/Primitives'
+import type { SportsLifeItem } from '../../types/lifeos'
+import {
+  Badge,
+  Button,
+  Card,
+  CustomSelect,
+  DatePicker,
+  EmptyState,
+  Input,
+  Modal,
+  PageHeader,
+  SubTabs,
+} from '../ui/Primitives'
 
 type SportsTab = '練球賽程' | '體能跑步' | '身體狀態'
 
+const BODY_STATUS_OPTIONS = [
+  { value: 'alert', label: '痠痛／疲勞警示' },
+  { value: 'ok', label: '狀態良好' },
+]
+
 export function SportsModule() {
-  const { data, addSportsLifeItem, toggleSportsLifeDone } = useLifeOS()
+  const {
+    data,
+    addSportsLifeItem,
+    updateSportsLifeItem,
+    deleteSportsLifeItem,
+    toggleSportsLifeDone,
+  } = useLifeOS()
   const [tab, setTab] = useState<SportsTab>('練球賽程')
   const today = getTodayISO()
 
@@ -15,6 +38,11 @@ export function SportsModule() {
   const [valDate, setValDate] = useState(today)
   const [status, setStatus] = useState('todo')
   const [notes, setNotes] = useState('')
+
+  const [editing, setEditing] = useState<SportsLifeItem | null>(null)
+  const [edTitle, setEdTitle] = useState('')
+  const [edDate, setEdDate] = useState('')
+  const [edNotes, setEdNotes] = useState('')
 
   const items = data.sportsLife.filter((s) => s.domain === tab)
   const alerts = data.sportsLife.filter((s) => s.domain === '身體狀態' && s.status === 'alert')
@@ -26,7 +54,7 @@ export function SportsModule() {
       domain: tab,
       title: title.trim(),
       value_or_date: valDate.trim() || today,
-      status: tab === '身體狀態' ? status : 'done',
+      status: tab === '身體狀態' ? status : tab === '練球賽程' ? 'todo' : 'done',
       notes: notes.trim(),
     })
     setTitle('')
@@ -45,7 +73,7 @@ export function SportsModule() {
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
             <span className="font-semibold">身體警示提醒：</span>
-            {alerts.map((a) => `${a.title}（${a.notes}）`).join('；')}
+            {alerts.map((a) => `${a.title}${a.notes ? `（${a.notes}）` : ''}`).join('；')}
           </div>
         </div>
       )}
@@ -78,17 +106,14 @@ export function SportsModule() {
             onChange={(e) => setTitle(e.target.value)}
             required
           />
-          <Input
-            type="date"
-            className="sm:col-span-2"
-            value={valDate}
-            onChange={(e) => setValDate(e.target.value)}
-          />
+          <DatePicker className="sm:col-span-2" value={valDate} onChange={setValDate} />
           {tab === '身體狀態' && (
-            <Select className="sm:col-span-2" value={status} onChange={(e) => setStatus(e.target.value)}>
-              <option value="alert">痠痛／疲勞警示</option>
-              <option value="ok">狀態良好</option>
-            </Select>
+            <CustomSelect
+              className="sm:col-span-2"
+              value={status}
+              onChange={setStatus}
+              options={BODY_STATUS_OPTIONS}
+            />
           )}
           <Input
             className={tab === '身體狀態' ? 'sm:col-span-2' : 'sm:col-span-4'}
@@ -138,30 +163,71 @@ export function SportsModule() {
                   )}
                 </div>
 
-                <div className="flex items-center gap-3">
-                  <div className="text-right">
-                    <div className="font-mono-num text-xs font-semibold text-[var(--accent)]">
-                      {isFuture !== null && isFuture > 0
-                        ? `倒數 ${isFuture} 天`
-                        : item.value_or_date}
-                    </div>
+                <div className="flex items-center gap-2">
+                  <div className="font-mono-num text-xs font-semibold text-[var(--accent)]">
+                    {isFuture !== null && isFuture > 0 ? `倒數 ${isFuture} 天` : item.value_or_date}
                   </div>
                   {tab === '練球賽程' && (
                     <button
                       type="button"
                       onClick={() => toggleSportsLifeDone(item.id)}
-                      className="cursor-pointer text-[var(--text-muted)] hover:text-[var(--sage)]"
+                      className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--sage)]"
                       aria-label="切換完成狀態"
                     >
                       <CheckCircle2 className="h-4 w-4" />
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditing(item)
+                      setEdTitle(item.title)
+                      setEdDate(item.value_or_date)
+                      setEdNotes(item.notes)
+                    }}
+                    className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--accent)]"
+                    aria-label="編輯"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteSportsLifeItem(item.id)}
+                    className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--rust)]"
+                    aria-label="刪除"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
                 </div>
               </Card>
             )
           })}
         </div>
       )}
+
+      <Modal open={Boolean(editing)} title="編輯運動紀錄" onClose={() => setEditing(null)}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!editing) return
+            updateSportsLifeItem(editing.id, {
+              title: edTitle.trim(),
+              value_or_date: edDate,
+              notes: edNotes.trim(),
+            })
+            setEditing(null)
+          }}
+          className="space-y-3"
+        >
+          <Input value={edTitle} onChange={(e) => setEdTitle(e.target.value)} required />
+          <DatePicker value={edDate} onChange={setEdDate} />
+          <Input placeholder="備註" value={edNotes} onChange={(e) => setEdNotes(e.target.value)} />
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" onClick={() => setEditing(null)}>取消</Button>
+            <Button type="submit" variant="primary">儲存</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   )
 }

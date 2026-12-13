@@ -1,9 +1,21 @@
-import { CheckSquare, Plus, Square, Wand2 } from 'lucide-react'
+import { CheckSquare, Pencil, Plus, Square, Trash2, Wand2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useLifeOS } from '../../context/LifeOSContext'
 import { addDaysISO, diffDays, getTodayISO } from '../../lib/utils'
 import type { ProjectItem, ProjectStatus } from '../../types/lifeos'
-import { Badge, Button, Card, EmptyState, Input, PageHeader, ProgressBar, SubTabs } from '../ui/Primitives'
+import {
+  Badge,
+  Button,
+  Card,
+  CustomSelect,
+  DatePicker,
+  EmptyState,
+  Input,
+  Modal,
+  PageHeader,
+  ProgressBar,
+  SubTabs,
+} from '../ui/Primitives'
 
 type ProjectTab = 'kanban' | 'gantt' | 'subtasks'
 
@@ -13,6 +25,8 @@ const COLUMNS: { id: ProjectStatus; label: string; tone: 'neutral' | 'accent' | 
   { id: 'waiting', label: '等待中', tone: 'amber' },
   { id: 'done', label: '已完成', tone: 'sage' },
 ]
+
+const STATUS_OPTIONS = COLUMNS.map((c) => ({ value: c.id, label: c.label }))
 
 const SUBTASK_TEMPLATES = [
   {
@@ -29,37 +43,74 @@ export function ProjectsModule() {
   const {
     data,
     addProject,
+    updateProject,
     updateProjectStatus,
+    deleteProject,
     toggleSubtask,
     addSubtask,
+    updateSubtask,
+    deleteSubtask,
     applySubtaskTemplate,
   } = useLifeOS()
 
   const [tab, setTab] = useState<ProjectTab>('kanban')
   const [selectedProjectId, setSelectedProjectId] = useState<string>(data.projects[0]?.id || '')
   const [newSubtask, setNewSubtask] = useState('')
+  const [editingSubId, setEditingSubId] = useState<string | null>(null)
+  const [editingSubText, setEditingSubText] = useState('')
 
   // New project form
   const today = getTodayISO()
   const [pTitle, setPTitle] = useState('')
-  const [pCategory, setPCategory] = useState('課業')
+  const [pCategory, setPCategory] = useState('')
+  const [pStart, setPStart] = useState(today)
   const [pEnd, setPEnd] = useState(addDaysISO(today, 21))
+
+  // Edit Project Modal
+  const [editingProject, setEditingProject] = useState<ProjectItem | null>(null)
+  const [epTitle, setEpTitle] = useState('')
+  const [epCat, setEpCat] = useState('')
+  const [epStatus, setEpStatus] = useState<ProjectStatus>('todo')
+  const [epStart, setEpStart] = useState('')
+  const [epEnd, setEpEnd] = useState('')
 
   const handleCreateProject = (e: React.FormEvent) => {
     e.preventDefault()
     if (!pTitle.trim()) return
     addProject({
       title: pTitle.trim(),
-      category: pCategory,
+      category: pCategory.trim() || '一般',
       status: 'todo',
-      start_date: today,
-      end_date: pEnd,
+      start_date: pStart || today,
+      end_date: pEnd || addDaysISO(today, 14),
       progress: 0,
     })
     setPTitle('')
+    setPCategory('')
   }
 
-  // Gantt timeline range
+  const openEditProject = (p: ProjectItem) => {
+    setEditingProject(p)
+    setEpTitle(p.title)
+    setEpCat(p.category)
+    setEpStatus(p.status)
+    setEpStart(p.start_date)
+    setEpEnd(p.end_date)
+  }
+
+  const saveEditProject = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!editingProject || !epTitle.trim()) return
+    updateProject(editingProject.id, {
+      title: epTitle.trim(),
+      category: epCat.trim() || '一般',
+      status: epStatus,
+      start_date: epStart,
+      end_date: epEnd,
+    })
+    setEditingProject(null)
+  }
+
   const ganttRange = useMemo(() => {
     const valid = data.projects.filter((p) => p.start_date && p.end_date)
     if (valid.length === 0) return { min: today, totalDays: 30 }
@@ -82,24 +133,20 @@ export function ProjectsModule() {
       <Card className="mb-5">
         <form onSubmit={handleCreateProject} className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
           <Input
-            className="sm:col-span-5"
+            className="sm:col-span-4"
             placeholder="新專案名稱…"
             value={pTitle}
             onChange={(e) => setPTitle(e.target.value)}
             required
           />
           <Input
-            className="sm:col-span-3"
-            placeholder="分類（如：量化研究、課業）"
+            className="sm:col-span-2"
+            placeholder="分類（例：課業）"
             value={pCategory}
             onChange={(e) => setPCategory(e.target.value)}
           />
-          <Input
-            type="date"
-            className="sm:col-span-2"
-            value={pEnd}
-            onChange={(e) => setPEnd(e.target.value)}
-          />
+          <DatePicker className="sm:col-span-2" value={pStart} onChange={setPStart} placeholder="開始日" />
+          <DatePicker className="sm:col-span-2" value={pEnd} onChange={setPEnd} placeholder="截止日" />
           <Button type="submit" variant="primary" className="sm:col-span-2">
             <Plus className="h-4 w-4" /> 新增專案
           </Button>
@@ -139,15 +186,33 @@ export function ProjectsModule() {
                         <Card key={p.id} className="p-3.5">
                           <div className="flex items-center justify-between gap-2">
                             <Badge tone="neutral">{p.category}</Badge>
-                            <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
-                              {p.status === 'done'
-                                ? '已完成'
-                                : daysLeft >= 0
-                                  ? `剩 ${daysLeft} 天`
-                                  : `逾期 ${Math.abs(daysLeft)} 天`}
-                            </span>
+                            <div className="flex items-center gap-0.5">
+                              <button
+                                type="button"
+                                onClick={() => openEditProject(p)}
+                                className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--accent)]"
+                                aria-label="編輯專案"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteProject(p.id)}
+                                className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--rust)]"
+                                aria-label="刪除專案"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           </div>
                           <h3 className="mt-2 text-sm font-semibold">{p.title}</h3>
+                          <div className="font-mono-num mt-1 text-[11px] text-[var(--text-muted)]">
+                            {p.status === 'done'
+                              ? '已完成'
+                              : daysLeft >= 0
+                                ? `剩 ${daysLeft} 天（${p.end_date}）`
+                                : `逾期 ${Math.abs(daysLeft)} 天`}
+                          </div>
                           <div className="mt-2.5 space-y-1">
                             <div className="font-mono-num flex justify-between text-[11px] text-[var(--text-muted)]">
                               <span>進度</span>
@@ -184,57 +249,61 @@ export function ProjectsModule() {
             <div>
               <h2 className="text-sm font-semibold">多專案重疊期甘特圖</h2>
               <p className="text-xs text-[var(--text-muted)]">
-                紅棕色垂直線標示今天（{today}），一眼看出同時進行中的專案重疊壓力
+                垂直紅棕線標示今天（{today}），一眼掌握重疊排程壓力
               </p>
             </div>
             <Badge tone="accent">總跨度 {ganttRange.totalDays} 天</Badge>
           </div>
 
-          <div className="space-y-3 overflow-x-auto">
-            {data.projects.map((p) => {
-              const startOffset = Math.max(0, diffDays(ganttRange.min, p.start_date))
-              const duration = Math.max(2, diffDays(p.start_date, p.end_date))
-              const leftPct = (startOffset / ganttRange.totalDays) * 100
-              const widthPct = Math.min(100 - leftPct, (duration / ganttRange.totalDays) * 100)
-              const todayPct = Math.max(
-                0,
-                Math.min(100, (diffDays(ganttRange.min, today) / ganttRange.totalDays) * 100)
-              )
+          {data.projects.length === 0 ? (
+            <EmptyState text="尚未建立專案，新增後將自動繪製甘特圖時間軸" />
+          ) : (
+            <div className="space-y-3 overflow-x-auto">
+              {data.projects.map((p) => {
+                const startOffset = Math.max(0, diffDays(ganttRange.min, p.start_date))
+                const duration = Math.max(2, diffDays(p.start_date, p.end_date))
+                const leftPct = (startOffset / ganttRange.totalDays) * 100
+                const widthPct = Math.min(100 - leftPct, (duration / ganttRange.totalDays) * 100)
+                const todayPct = Math.max(
+                  0,
+                  Math.min(100, (diffDays(ganttRange.min, today) / ganttRange.totalDays) * 100)
+                )
 
-              return (
-                <div key={p.id} className="min-w-[520px]">
-                  <div className="mb-1 flex items-center justify-between text-xs">
-                    <span className="font-medium text-[var(--text-primary)]">{p.title}</span>
-                    <span className="font-mono-num text-[var(--text-muted)]">
-                      {p.start_date} ～ {p.end_date}（{p.progress}%）
-                    </span>
-                  </div>
-                  <div className="relative h-7 rounded-lg bg-[var(--bg-surface-2)]">
-                    <div
-                      className="absolute inset-y-0 z-10 w-[2px] bg-[var(--rust)]/70"
-                      style={{ left: `${todayPct}%` }}
-                      title="今天"
-                    />
-                    <div
-                      className="absolute top-1 bottom-1 flex items-center rounded-md px-2 text-[11px] font-medium text-[var(--accent-fg)]"
-                      style={{
-                        left: `${leftPct}%`,
-                        width: `${Math.max(8, widthPct)}%`,
-                        backgroundColor:
-                          p.status === 'done'
-                            ? 'var(--sage)'
-                            : p.status === 'waiting'
-                              ? 'var(--amber)'
-                              : 'var(--accent)',
-                      }}
-                    >
-                      <span className="truncate">{p.category}</span>
+                return (
+                  <div key={p.id} className="min-w-[520px]">
+                    <div className="mb-1 flex items-center justify-between text-xs">
+                      <span className="font-medium text-[var(--text-primary)]">{p.title}</span>
+                      <span className="font-mono-num text-[var(--text-muted)]">
+                        {p.start_date} ～ {p.end_date}（{p.progress}%）
+                      </span>
+                    </div>
+                    <div className="relative h-7 rounded-lg bg-[var(--bg-surface-2)]">
+                      <div
+                        className="absolute inset-y-0 z-10 w-[2px] bg-[var(--rust)]/70"
+                        style={{ left: `${todayPct}%` }}
+                        title="今天"
+                      />
+                      <div
+                        className="absolute top-1 bottom-1 flex items-center rounded-md px-2 text-[11px] font-medium text-[var(--accent-fg)]"
+                        style={{
+                          left: `${leftPct}%`,
+                          width: `${Math.max(8, widthPct)}%`,
+                          backgroundColor:
+                            p.status === 'done'
+                              ? 'var(--sage)'
+                              : p.status === 'waiting'
+                                ? 'var(--amber)'
+                                : 'var(--accent)',
+                        }}
+                      >
+                        <span className="truncate">{p.category}</span>
+                      </div>
                     </div>
                   </div>
-                </div>
-              )
-            })}
-          </div>
+                )
+              })}
+            </div>
+          )}
         </Card>
       )}
 
@@ -243,20 +312,23 @@ export function ProjectsModule() {
           <Card className="lg:col-span-2">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold">專案子任務清單</h2>
-              <select
-                value={selectedProject?.id || ''}
-                onChange={(e) => setSelectedProjectId(e.target.value)}
-                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-sm"
-              >
-                {data.projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title}（{p.progress}%）
-                  </option>
-                ))}
-              </select>
+              {data.projects.length > 0 && (
+                <CustomSelect
+                  className="w-60"
+                  size="sm"
+                  value={selectedProject?.id || ''}
+                  onChange={setSelectedProjectId}
+                  options={data.projects.map((p) => ({
+                    value: p.id,
+                    label: `${p.title}（${p.progress}%）`,
+                  }))}
+                />
+              )}
             </div>
 
-            {selectedProject && (
+            {!selectedProject ? (
+              <EmptyState text="請先在上方新增一個專案，即可開始拆解子任務" />
+            ) : (
               <>
                 <form
                   onSubmit={(e) => {
@@ -281,21 +353,68 @@ export function ProjectsModule() {
                 ) : (
                   <div className="space-y-2">
                     {activeSubtasks.map((s) => (
-                      <button
+                      <div
                         key={s.id}
-                        type="button"
-                        onClick={() => toggleSubtask(s.id)}
-                        className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2.5 text-left text-sm hover:border-[var(--border-strong)]"
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2.5 text-sm"
                       >
-                        {s.is_done ? (
-                          <CheckSquare className="h-4 w-4 shrink-0 text-[var(--sage)]" />
+                        {editingSubId === s.id ? (
+                          <form
+                            className="flex flex-1 gap-2"
+                            onSubmit={(e) => {
+                              e.preventDefault()
+                              updateSubtask(s.id, editingSubText)
+                              setEditingSubId(null)
+                            }}
+                          >
+                            <Input
+                              value={editingSubText}
+                              onChange={(e) => setEditingSubText(e.target.value)}
+                              autoFocus
+                            />
+                            <Button type="submit" size="sm" variant="primary">
+                              儲存
+                            </Button>
+                          </form>
                         ) : (
-                          <Square className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => toggleSubtask(s.id)}
+                              className="flex flex-1 cursor-pointer items-center gap-2.5 text-left"
+                            >
+                              {s.is_done ? (
+                                <CheckSquare className="h-4 w-4 shrink-0 text-[var(--sage)]" />
+                              ) : (
+                                <Square className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                              )}
+                              <span className={s.is_done ? 'text-[var(--text-muted)] line-through' : ''}>
+                                {s.title}
+                              </span>
+                            </button>
+                            <div className="flex shrink-0 items-center gap-0.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingSubId(s.id)
+                                  setEditingSubText(s.title)
+                                }}
+                                className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--accent)]"
+                                aria-label="編輯子任務"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteSubtask(s.id)}
+                                className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--rust)]"
+                                aria-label="刪除子任務"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </>
                         )}
-                        <span className={s.is_done ? 'text-[var(--text-muted)] line-through' : ''}>
-                          {s.title}
-                        </span>
-                      </button>
+                      </div>
                     ))}
                   </div>
                 )}
@@ -338,6 +457,62 @@ export function ProjectsModule() {
           </Card>
         </div>
       )}
+
+      {/* Edit Project Modal */}
+      <Modal
+        open={Boolean(editingProject)}
+        title="編輯專案"
+        onClose={() => setEditingProject(null)}
+      >
+        <form onSubmit={saveEditProject} className="space-y-3">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+              專案名稱
+            </label>
+            <Input value={epTitle} onChange={(e) => setEpTitle(e.target.value)} required />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                分類
+              </label>
+              <Input value={epCat} onChange={(e) => setEpCat(e.target.value)} />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                狀態
+              </label>
+              <CustomSelect
+                value={epStatus}
+                onChange={(v) => setEpStatus(v as ProjectStatus)}
+                options={STATUS_OPTIONS}
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                開始日
+              </label>
+              <DatePicker value={epStart} onChange={setEpStart} />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                截止日
+              </label>
+              <DatePicker value={epEnd} onChange={setEpEnd} />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" onClick={() => setEditingProject(null)}>
+              取消
+            </Button>
+            <Button type="submit" variant="primary">
+              儲存修改
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   )
 }

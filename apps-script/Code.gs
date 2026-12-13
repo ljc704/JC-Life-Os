@@ -122,8 +122,8 @@ const SHEET_SCHEMAS = {
 };
 
 const DEFAULT_RSS_CONFIG = [
-  ['rss_zh_cnyes', 'https://news.cnyes.com/rss/v1/news/cat/tw_stock', 'ZH|鉅亨網'],
   ['rss_zh_udn', 'https://money.udn.com/rssfeed/news/1001/5591', 'ZH|經濟日報'],
+  ['rss_zh_yahoo', 'https://tw.stock.yahoo.com/rss', 'ZH|Yahoo 股市'],
   ['rss_en_cnbc', 'https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664', 'EN|CNBC'],
   ['rss_en_mw', 'https://feeds.content.dowjones.io/public/rss/mw_topstories', 'EN|MarketWatch'],
 ];
@@ -618,10 +618,20 @@ function getChildText_(el, name) {
 }
 
 function getLink_(el) {
-  const linkEl = el.getChild('link') || el.getChild('link', el.getNamespace());
-  if (!linkEl) return '';
-  const href = linkEl.getAttribute('href');
-  return href ? href.getValue() : linkEl.getText();
+  const ns = el.getNamespace();
+  const candidates = el.getChildren('link').concat(el.getChildren('link', ns));
+  for (let i = 0; i < candidates.length; i++) {
+    const linkEl = candidates[i];
+    const rel = linkEl.getAttribute('rel');
+    if (rel && rel.getValue() === 'self') continue;
+    const href = linkEl.getAttribute('href');
+    const raw = href ? href.getValue() : linkEl.getText();
+    const cleaned = String(raw || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim();
+    if (/^https?:\/\/.+/i.test(cleaned)) return cleaned;
+  }
+  const guid = cleanText_(getChildText_(el, 'guid'));
+  if (/^https?:\/\/.+/i.test(guid)) return guid;
+  return '';
 }
 
 function cleanText_(str) {

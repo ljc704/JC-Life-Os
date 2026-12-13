@@ -1,20 +1,42 @@
-import { Pin, Plus, RotateCcw } from 'lucide-react'
+import { Pencil, Pin, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useLifeOS } from '../../context/LifeOSContext'
 import { addDaysISO, cn, diffDays, getTodayISO } from '../../lib/utils'
 import type { CounterItem } from '../../types/lifeos'
-import { Badge, Button, Card, EmptyState, Input, PageHeader, SubTabs } from '../ui/Primitives'
+import {
+  Badge,
+  Button,
+  Card,
+  DatePicker,
+  EmptyState,
+  Input,
+  Modal,
+  PageHeader,
+  SubTabs,
+} from '../ui/Primitives'
 
 type CounterTab = 'countdown' | 'countup' | 'quit'
 
 export function CountersModule() {
-  const { data, addCounter, toggleCounterPin, resetCounterDate } = useLifeOS()
+  const {
+    data,
+    addCounter,
+    updateCounter,
+    deleteCounter,
+    toggleCounterPin,
+    resetCounterDate,
+  } = useLifeOS()
   const [tab, setTab] = useState<CounterTab>('countdown')
   const today = getTodayISO()
 
   const [title, setTitle] = useState('')
   const [date, setDate] = useState(addDaysISO(today, 14))
   const [notes, setNotes] = useState('')
+
+  const [editing, setEditing] = useState<CounterItem | null>(null)
+  const [edTitle, setEdTitle] = useState('')
+  const [edDate, setEdDate] = useState('')
+  const [edNotes, setEdNotes] = useState('')
 
   const items = data.counters.filter((c) => c.type === tab)
 
@@ -76,12 +98,7 @@ export function CountersModule() {
             onChange={(e) => setTitle(e.target.value)}
             required
           />
-          <Input
-            type="date"
-            className="sm:col-span-2"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-          />
+          <DatePicker className="sm:col-span-2" value={date} onChange={setDate} />
           <Input
             className="sm:col-span-3"
             placeholder="備註或自我提醒"
@@ -113,19 +130,42 @@ export function CountersModule() {
                   >
                     {item.type === 'countdown' ? '目標日' : '起始日'} {item.target_date}
                   </Badge>
-                  <button
-                    type="button"
-                    onClick={() => toggleCounterPin(item.id)}
-                    title={item.pinned ? '取消首頁置頂' : '置頂到今日總覽'}
-                    className={cn(
-                      'cursor-pointer rounded-lg p-1.5 transition-colors',
-                      item.pinned
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                        : 'text-[var(--text-muted)] hover:bg-[var(--bg-surface-2)]'
-                    )}
-                  >
-                    <Pin className="h-3.5 w-3.5" />
-                  </button>
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleCounterPin(item.id)}
+                      title={item.pinned ? '取消首頁置頂' : '置頂到今日總覽'}
+                      className={cn(
+                        'cursor-pointer rounded-lg p-1.5 transition-colors',
+                        item.pinned
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'text-[var(--text-muted)] hover:bg-[var(--bg-surface-2)]'
+                      )}
+                    >
+                      <Pin className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditing(item)
+                        setEdTitle(item.title)
+                        setEdDate(item.target_date)
+                        setEdNotes(item.notes)
+                      }}
+                      className="cursor-pointer rounded-lg p-1.5 text-[var(--text-muted)] hover:text-[var(--accent)]"
+                      aria-label="編輯計數器"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteCounter(item.id)}
+                      className="cursor-pointer rounded-lg p-1.5 text-[var(--text-muted)] hover:text-[var(--rust)]"
+                      aria-label="刪除計數器"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
 
                 <h3 className="mt-3 text-base font-semibold">{item.title}</h3>
@@ -155,6 +195,30 @@ export function CountersModule() {
           ))}
         </div>
       )}
+
+      <Modal open={Boolean(editing)} title="編輯計數器" onClose={() => setEditing(null)}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!editing) return
+            updateCounter(editing.id, {
+              title: edTitle.trim(),
+              target_date: edDate,
+              notes: edNotes.trim(),
+            })
+            setEditing(null)
+          }}
+          className="space-y-3"
+        >
+          <Input value={edTitle} onChange={(e) => setEdTitle(e.target.value)} required />
+          <DatePicker value={edDate} onChange={setEdDate} />
+          <Input placeholder="備註" value={edNotes} onChange={(e) => setEdNotes(e.target.value)} />
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" onClick={() => setEditing(null)}>取消</Button>
+            <Button type="submit" variant="primary">儲存</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   )
 }

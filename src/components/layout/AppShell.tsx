@@ -1,5 +1,6 @@
 import {
   Grid2x2,
+  Lock,
   Moon,
   RefreshCw,
   ShieldCheck,
@@ -11,11 +12,17 @@ import { MOBILE_PRIMARY_IDS, NAV_ITEMS, type NavItem } from '../../config/naviga
 import { useLifeOS } from '../../context/LifeOSContext'
 import { cn } from '../../lib/utils'
 import type { ModuleId } from '../../types/lifeos'
-import { WhiteNoisePlayer } from './WhiteNoisePlayer'
+import { LoFiPlayer } from './LoFiPlayer'
 
 const GROUPS: NavItem['group'][] = ['核心日常', '學習與成長', '財經與量化', '生活與系統']
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({
+  onLock,
+  children,
+}: {
+  onLock: () => void
+  children: React.ReactNode
+}) {
   const {
     activeModule,
     setActiveModule,
@@ -57,7 +64,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Desktop Fixed Sidebar */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-[264px] flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] lg:flex">
         {/* Brand Header */}
-        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-4">
+        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3.5">
           <button
             type="button"
             onClick={() => handleSelectModule('today')}
@@ -76,24 +83,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </button>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             <button
               type="button"
               id="btn-sync-desktop"
               onClick={() => void syncNow()}
-              title={isConnected ? '同步 Google Sheets' : '同步 Gemini 專區（本機示範）'}
-              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+              title={isConnected ? '同步 Google Sheets' : '同步設定'}
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
             >
-              <RefreshCw className={cn('h-4 w-4', isSyncing && 'animate-spin')} />
+              <RefreshCw className={cn('h-3.5 w-3.5', isSyncing && 'animate-spin')} />
             </button>
             <button
               type="button"
               id="btn-theme-toggle-desktop"
               onClick={toggleThemeMode}
               title={themeMode === 'light' ? '切換至深色護眼模式' : '切換至暖米白紙感模式'}
-              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
             >
-              {themeMode === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+              {themeMode === 'light' ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
+            </button>
+            <button
+              type="button"
+              id="btn-lock-desktop"
+              onClick={onLock}
+              title="鎖定網站"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--rust)]"
+            >
+              <Lock className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
@@ -149,8 +165,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           ))}
         </nav>
 
-        {/* Connection status strip + Persistent White Noise Player */}
-        <div className="space-y-2.5 border-t border-[var(--border-subtle)] p-3">
+        {/* Connection status strip + Persistent Lo-Fi Player */}
+        <div className="space-y-2 border-t border-[var(--border-subtle)] p-3">
           <button
             type="button"
             onClick={() => handleSelectModule('system')}
@@ -163,15 +179,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   isConnected ? 'text-[var(--sage)]' : 'text-[var(--amber)]'
                 )}
               />
-              <span>{isConnected ? 'Sheets 已安全連線' : '本機示範模式'}</span>
+              <span>{isConnected ? 'Sheets 已連線' : '尚未綁定試算表'}</span>
             </span>
             <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
               {syncConfig.lastSyncedAt ?? '設定'}
             </span>
           </button>
 
-          {/* Desktop player slot */}
-          <WhiteNoisePlayer />
+          <LoFiPlayer />
         </div>
       </aside>
 
@@ -205,6 +220,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           >
             {themeMode === 'light' ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
           </button>
+          <button
+            type="button"
+            id="btn-lock-mobile"
+            onClick={onLock}
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+            aria-label="鎖定網站"
+          >
+            <Lock className="h-3.5 w-3.5" />
+          </button>
         </div>
       </header>
 
@@ -215,14 +239,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </main>
 
-      {/* Mobile Bottom Dock: Compact White Noise Strip + 4+1 Primary Navigation */}
+      {/* Mobile Bottom Dock: Compact Lo-Fi Strip + 4+1 Primary Navigation */}
       <nav
         aria-label="手機底部導覽列"
         className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/96 backdrop-blur-md lg:hidden"
       >
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)]/70 px-3 py-1.5">
-          <span className="text-[11px] font-medium text-[var(--text-muted)]">專注白噪音</span>
-          <WhiteNoisePlayer compact />
+          <span className="text-[11px] font-medium text-[var(--text-muted)]">Lo-Fi 專注電台</span>
+          <LoFiPlayer compact />
         </div>
         <div className="grid grid-cols-5 px-1 pt-1.5 pb-1">
           {MOBILE_PRIMARY_IDS.map((id) => {

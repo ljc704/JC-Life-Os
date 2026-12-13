@@ -46,8 +46,7 @@ export function TodayModule() {
       id: s.id,
       time: `${s.start_time}–${s.end_time}`,
       title: s.course_name,
-      sub: `${s.room} · 固定課表`,
-      kind: 'class' as const,
+      sub: `${s.room || '固定課表'}`,
     }))
 
   const todayEvents = data.calendar
@@ -57,14 +56,13 @@ export function TodayModule() {
       time: `${c.start_time}–${c.end_time}`,
       title: c.title,
       sub: c.notes || c.category,
-      kind: 'event' as const,
     }))
 
   const todayAgenda = [...todayClasses, ...todayEvents].sort((a, b) =>
     a.time.localeCompare(b.time)
   )
 
-  const activeQuote = data.quotes[quoteIdx % Math.max(1, data.quotes.length)]
+  const activeQuote = data.quotes.length > 0 ? data.quotes[quoteIdx % data.quotes.length] : null
 
   const handleQuickAdd = (e: React.FormEvent) => {
     e.preventDefault()
@@ -106,8 +104,7 @@ export function TodayModule() {
             </div>
           </div>
 
-          {/* Pinned Counters Strip */}
-          {pinnedCounters.length > 0 && (
+          {pinnedCounters.length > 0 ? (
             <div className="mt-4 grid grid-cols-1 gap-2.5 border-t border-[var(--border-subtle)] pt-4 sm:grid-cols-3">
               {pinnedCounters.map((cnt) => {
                 const delta =
@@ -139,6 +136,17 @@ export function TodayModule() {
                 )
               })}
             </div>
+          ) : (
+            <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3.5 text-xs text-[var(--text-muted)]">
+              <span>尚無置頂倒數日或累積日</span>
+              <button
+                type="button"
+                onClick={() => setActiveModule('counters')}
+                className="cursor-pointer font-medium text-[var(--accent)] hover:underline"
+              >
+                前往設定置頂 →
+              </button>
+            </div>
           )}
         </Card>
 
@@ -150,25 +158,41 @@ export function TodayModule() {
                 <Quote className="h-3.5 w-3.5 text-[var(--accent)]" />
                 每日佳句
               </span>
-              <button
-                type="button"
-                onClick={() => setQuoteIdx((i) => i + 1)}
-                className="flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-primary)]"
-              >
-                <RefreshCw className="h-3 w-3" />
-                <span>換一句</span>
-              </button>
+              {data.quotes.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setQuoteIdx((i) => i + 1)}
+                  className="flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-primary)]"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  <span>換一句</span>
+                </button>
+              )}
             </div>
-            {activeQuote && (
+            {activeQuote ? (
               <blockquote className="mt-3 font-serif-editorial text-sm leading-relaxed text-[var(--text-primary)]">
                 「{activeQuote.quote}」
               </blockquote>
+            ) : (
+              <p className="mt-3 text-xs leading-relaxed text-[var(--text-muted)]">
+                尚未收藏佳句。前往「閱讀與書摘」加入喜歡的句子後，會在此自動輪播。
+              </p>
             )}
           </div>
-          {activeQuote && (
+          {activeQuote ? (
             <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-xs text-[var(--text-muted)]">
               <span className="truncate">— {activeQuote.source}</span>
               <Badge tone="neutral">{activeQuote.tag}</Badge>
+            </div>
+          ) : (
+            <div className="mt-4 border-t border-[var(--border-subtle)] pt-3">
+              <button
+                type="button"
+                onClick={() => setActiveModule('reading')}
+                className="cursor-pointer text-xs font-medium text-[var(--accent)] hover:underline"
+              >
+                + 收藏第一句佳句
+              </button>
             </div>
           )}
         </Card>
@@ -176,7 +200,6 @@ export function TodayModule() {
 
       {/* Main Two Columns: Agenda & Q1 Focus */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {/* Today Schedule */}
         <Card>
           <div className="mb-3 flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
@@ -188,7 +211,7 @@ export function TodayModule() {
               onClick={() => setActiveModule('calendar')}
               className="flex cursor-pointer items-center gap-1 text-xs text-[var(--text-muted)] hover:text-[var(--accent)]"
             >
-              查看日曆 <ArrowRight className="h-3 w-3" />
+              管理日曆 <ArrowRight className="h-3 w-3" />
             </button>
           </div>
           {todayAgenda.length === 0 ? (
@@ -217,7 +240,6 @@ export function TodayModule() {
           )}
         </Card>
 
-        {/* Q1 First Quadrant Focus */}
         <Card>
           <div className="mb-3 flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
@@ -229,13 +251,13 @@ export function TodayModule() {
               onClick={() => setActiveModule('tasks')}
               className="flex cursor-pointer items-center gap-1 text-xs text-[var(--text-muted)] hover:text-[var(--accent)]"
             >
-              四象限 <ArrowRight className="h-3 w-3" />
+              管理待辦 <ArrowRight className="h-3 w-3" />
             </button>
           </div>
 
           {q1Tasks.length === 0 ? (
-            <p className="py-6 text-center text-sm text-[var(--sage)]">
-              第一象限已清空，太棒了！
+            <p className="py-6 text-center text-sm text-[var(--text-muted)]">
+              目前沒有第一象限緊急事項。
             </p>
           ) : (
             <div className="space-y-2">
@@ -278,7 +300,6 @@ export function TodayModule() {
 
       {/* Bottom Row: Quick Inbox + 2-Min Tasks + Reading Progress */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        {/* Quick Inbox */}
         <Card>
           <div className="mb-3 flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
@@ -305,7 +326,6 @@ export function TodayModule() {
           </p>
         </Card>
 
-        {/* 2-Minute Quick Wins */}
         <Card>
           <div className="mb-3 flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
@@ -335,7 +355,6 @@ export function TodayModule() {
           )}
         </Card>
 
-        {/* Currently Reading Progress */}
         <Card>
           <div className="mb-3 flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
@@ -350,34 +369,40 @@ export function TodayModule() {
               書單
             </button>
           </div>
-          <div className="space-y-3">
-            {readingBooks.map((book) => {
-              const pct = Math.round((book.current_page / Math.max(1, book.total_pages)) * 100)
-              return (
-                <div key={book.id} className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="truncate font-medium text-[var(--text-primary)]">
-                      {book.title}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => updateBookProgress(book.id, book.current_page + 10)}
-                      className="font-mono-num shrink-0 cursor-pointer rounded-md bg-[var(--bg-surface-2)] px-1.5 py-0.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent-soft)]"
-                    >
-                      +10p
-                    </button>
+          {readingBooks.length === 0 ? (
+            <p className="py-4 text-center text-xs text-[var(--text-muted)]">
+              尚無在讀書籍，至「閱讀與書摘」新增
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {readingBooks.map((book) => {
+                const pct = Math.round((book.current_page / Math.max(1, book.total_pages)) * 100)
+                return (
+                  <div key={book.id} className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="truncate font-medium text-[var(--text-primary)]">
+                        {book.title}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => updateBookProgress(book.id, book.current_page + 10)}
+                        className="font-mono-num shrink-0 cursor-pointer rounded-md bg-[var(--bg-surface-2)] px-1.5 py-0.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                      >
+                        +10p
+                      </button>
+                    </div>
+                    <ProgressBar value={pct} tone="sage" />
+                    <div className="font-mono-num flex justify-between text-[11px] text-[var(--text-muted)]">
+                      <span>
+                        {book.current_page} / {book.total_pages} 頁
+                      </span>
+                      <span>{pct}%</span>
+                    </div>
                   </div>
-                  <ProgressBar value={pct} tone="sage" />
-                  <div className="font-mono-num flex justify-between text-[11px] text-[var(--text-muted)]">
-                    <span>
-                      {book.current_page} / {book.total_pages} 頁
-                    </span>
-                    <span>{pct}%</span>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
+                )
+              })}
+            </div>
+          )}
         </Card>
       </section>
     </div>
