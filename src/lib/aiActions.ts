@@ -1,6 +1,6 @@
 import type { BookItem, BookStatus, CalendarEvent, LifeOSData, TaskStatus } from '../types/lifeos'
 import type { AiActionItem } from './api'
-import { getTodayISO } from './utils'
+import { addDaysISO, getTodayISO } from './utils'
 
 /**
  * Build a compact, ID-tagged snapshot of current Life OS state so Gemini can
@@ -11,20 +11,23 @@ export function buildAiContextSnapshot(data: LifeOSData, today = getTodayISO()) 
     data.habitLogs.filter((l) => l.date === today && l.done).map((l) => l.habit_id)
   )
 
+  const recentCutoff = addDaysISO(today, -7)
+  const sortedCal = data.calendar
+    .slice()
+    .sort((a, b) => a.date.localeCompare(b.date) || a.start_time.localeCompare(b.start_time))
+  const upcomingCal = sortedCal.filter((e) => e.date >= recentCutoff).slice(0, 60)
+  const calendarSlice = upcomingCal.length > 0 ? upcomingCal : sortedCal.slice(-40)
+
   return {
-    calendar: data.calendar
-      .slice()
-      .sort((a, b) => a.date.localeCompare(b.date) || a.start_time.localeCompare(b.start_time))
-      .slice(-60)
-      .map((e) => ({
-        id: e.id,
-        title: e.title,
-        date: e.date,
-        start_time: e.start_time,
-        end_time: e.end_time,
-        category: e.category,
-        notes: e.notes || '',
-      })),
+    calendar: calendarSlice.map((e) => ({
+      id: e.id,
+      title: e.title,
+      date: e.date,
+      start_time: e.start_time,
+      end_time: e.end_time,
+      category: e.category,
+      notes: e.notes || '',
+    })),
     scheduleBase: data.scheduleBase.map((s) => ({
       id: s.id,
       day_of_week: s.day_of_week,
@@ -97,6 +100,19 @@ export function getActionBadgeMeta(op: AiActionItem['op']): {
   return { label: '新增', tone: 'accent', isDestructive: false }
 }
 
+export function formatActionSummary(action: AiActionItem): string {
+  const s = (action.summary || '').trim()
+  if (s) return s
+  const d = action.data || {}
+  const name =
+    (typeof d.title === 'string' && d.title.trim()) ||
+    (typeof d.course_name === 'string' && d.course_name.trim()) ||
+    (typeof d.quote === 'string' && d.quote.trim().slice(0, 24)) ||
+    action.id ||
+    ''
+  return `${getActionBadgeMeta(action.op).label} ${name}`.trim()
+}
+
 export interface AiExecutorContext {
   data: LifeOSData
   addCalendarEvent: (ev: Omit<CalendarEvent, 'id'>) => void
@@ -130,8 +146,10 @@ export interface AiExecutorContext {
   deleteScheduleSlot: (id: string) => void
   toggleHabitLog: (habitId: string, dateISO?: string) => void
   addHabit: (title: string, category?: string) => void
+  deleteHabit: (id: string) => void
   addBook: (book: Omit<BookItem, 'id' | 'updated_at'>) => void
   updateBookProgress: (id: string, current_page: number, status?: BookStatus) => void
+  deleteBook: (id: string) => void
   addCounter: (item: {
     title: string
     type: 'countdown' | 'countup'
@@ -139,6 +157,11 @@ export interface AiExecutorContext {
     pinned: boolean
     notes: string
   }) => void
+  updateCounter: (
+    id: string,
+    patch: Partial<{ title: string; target_date: string; pinned: boolean; notes: string }>
+  ) => void
+  deleteCounter: (id: string) => void
   updateProject: (
     id: string,
     patch: Partial<{
@@ -159,12 +182,79 @@ function asStr(v: unknown, fallback = ''): string {
   return typeof v === 'string' ? v.trim() : fallback
 }
 
+export function normalizeDateISO(v: unknown, fallback = ''): string {
+  const s = asStr(v)
+  if (!s) return fallback
+  const m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/)
+  if (!m) return fallback
+  return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`
+}
+
+export function normalizeTimeHHMM(v: unknown, fallback = ''): string {
+  const s = asStr(v)
+  if (!s) return fallback
+  const m = s.match(/^(\d{1,2}):(\d{1,2})/)
+  if (!m) return fallback
+  const h = Math.max(0, Math.min(23, Number(m[1])))
+  const min = Math.max(0, Math.min(59, Number(m[2])))
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`
+}
+
+export function normalizeTaskStatus(v: unknown): TaskStatus | null {
+  const raw = asStr(v).toLowerCase().replace(/-/g, '_')
+  if (!raw) return null
+  if (VALID_TASK_STATUS.has(raw)) return raw as TaskStatus
+  if (raw === '收件匣') return 'inbox'
+  if (raw === '兩分鐘' || raw === '兩分鐘快辦' || raw === '2min') return 'two_min'
+  if (raw === '等待中' || raw === '等待') return 'waiting'
+  if (raw === '已完成' || raw === '完成') return 'done'
+  return null
+}
+
+export function normalizeWeekday(v: unknown, fallback: 1 | 2 | 3 | 4 | 5 | 6 | 7 = 1): 1 | 2 | 3 | 4 | 5 | 6 | 7 {
+  if (typeof v === 'number' && v >= 1 && v <= 7) return Math.round(v) as 1 | 2 | 3 | 4 | 5 | 6 | 7
+  const s = asStr(v)
+  if (/^[1-7]$/.test(s)) return Number(s) as 1 | 2 | 3 | 4 | 5 | 6 | 7
+  if (s.includes('日') || s.includes('天') || /^sun/i.test(s)) return 7
+  if (s.includes('一') || /^mon/i.test(s)) return 1
+  if (s.includes('二') || /^tue/i.test(s)) return 2
+  if (s.includes('三') || /^wed/i.test(s)) return 3
+  if (s.includes('四') || /^thu/i.test(s)) return 4
+  if (s.includes('五') || /^fri/i.test(s)) return 5
+  if (s.includes('六') || /^sat/i.test(s)) return 6
+  return fallback
+}
+
+function resolveByIdOrUniqueName<T extends { id: string }>(
+  list: T[],
+  action: AiActionItem,
+  getName: (item: T) => string
+): T | undefined {
+  const d = action.data || {}
+  const rawId = (action.id || (typeof d.id === 'string' ? d.id : '') || '').trim()
+  if (rawId) {
+    const exact = list.find((item) => item.id === rawId)
+    if (exact) return exact
+  }
+  const hint = (
+    (typeof d.title === 'string' && d.title) ||
+    (typeof d.course_name === 'string' && d.course_name) ||
+    ''
+  )
+    .trim()
+    .toLowerCase()
+  if (hint) {
+    const exactName = list.filter((item) => getName(item).trim().toLowerCase() === hint)
+    if (exactName.length === 1) return exactName[0]
+  }
+  return undefined
+}
+
 export function executeAiAction(
   action: AiActionItem,
   ctx: AiExecutorContext
 ): { ok: boolean; message: string } {
   const d = action.data || {}
-  const id = (action.id || '').trim()
   const today = getTodayISO()
 
   switch (action.op) {
@@ -176,9 +266,9 @@ export function executeAiAction(
         : '一般'
       ctx.addCalendarEvent({
         title,
-        date: asStr(d.date, today),
-        start_time: asStr(d.start_time, '09:00'),
-        end_time: asStr(d.end_time, '10:00'),
+        date: normalizeDateISO(d.date, today),
+        start_time: normalizeTimeHHMM(d.start_time, '09:00'),
+        end_time: normalizeTimeHHMM(d.end_time, '10:00'),
         category: cat,
         is_recurring: false,
         notes: asStr(d.notes),
@@ -187,83 +277,80 @@ export function executeAiAction(
     }
 
     case 'update_event': {
-      const target = ctx.data.calendar.find((c) => c.id === id)
-      if (!target) return { ok: false, message: `找不到行程（ID: ${id || '無'}）` }
+      const target = resolveByIdOrUniqueName(ctx.data.calendar, action, (c) => c.title)
+      if (!target) return { ok: false, message: `找不到行程（ID: ${action.id || '無'}）` }
       const patch: Partial<Omit<CalendarEvent, 'id'>> = {}
       if (d.title !== undefined) patch.title = asStr(d.title, target.title)
-      if (d.date !== undefined) patch.date = asStr(d.date, target.date)
-      if (d.start_time !== undefined) patch.start_time = asStr(d.start_time, target.start_time)
-      if (d.end_time !== undefined) patch.end_time = asStr(d.end_time, target.end_time)
+      if (d.date !== undefined) patch.date = normalizeDateISO(d.date, target.date)
+      if (d.start_time !== undefined) patch.start_time = normalizeTimeHHMM(d.start_time, target.start_time)
+      if (d.end_time !== undefined) patch.end_time = normalizeTimeHHMM(d.end_time, target.end_time)
       if (d.category !== undefined && VALID_CATEGORIES.has(asStr(d.category))) {
         patch.category = asStr(d.category) as CalendarEvent['category']
       }
       if (d.notes !== undefined) patch.notes = asStr(d.notes)
-      ctx.updateCalendarEvent(id, patch)
+      ctx.updateCalendarEvent(target.id, patch)
       return { ok: true, message: `已更新行程「${patch.title || target.title}」` }
     }
 
     case 'delete_event': {
-      const target = ctx.data.calendar.find((c) => c.id === id)
-      if (!target) return { ok: false, message: `找不到欲刪除的行程` }
-      ctx.deleteCalendarEvent(id)
+      const target = resolveByIdOrUniqueName(ctx.data.calendar, action, (c) => c.title)
+      if (!target) return { ok: false, message: '找不到欲刪除的行程' }
+      ctx.deleteCalendarEvent(target.id)
       return { ok: true, message: `已刪除行程「${target.title}」` }
     }
 
     case 'add_task': {
       const title = asStr(d.title)
       if (!title) return { ok: false, message: '待辦缺少名稱' }
-      const status = VALID_TASK_STATUS.has(asStr(d.status))
-        ? (asStr(d.status) as TaskStatus)
-        : 'inbox'
-      ctx.addTask(title, status, asStr(d.due_date), asStr(d.target))
+      const status = normalizeTaskStatus(d.status) || 'inbox'
+      ctx.addTask(title, status, normalizeDateISO(d.due_date, ''), asStr(d.target))
       return { ok: true, message: `已新增待辦「${title}」` }
     }
 
     case 'update_task': {
-      const target = ctx.data.tasks.find((t) => t.id === id)
-      if (!target) return { ok: false, message: `找不到待辦（ID: ${id || '無'}）` }
+      const target = resolveByIdOrUniqueName(ctx.data.tasks, action, (t) => t.title)
+      if (!target) return { ok: false, message: `找不到待辦（ID: ${action.id || '無'}）` }
       const patch: Partial<{ title: string; status: TaskStatus; due_date: string; target: string }> = {}
       if (d.title !== undefined) patch.title = asStr(d.title, target.title)
-      if (d.status !== undefined && VALID_TASK_STATUS.has(asStr(d.status))) {
-        patch.status = asStr(d.status) as TaskStatus
-      }
-      if (d.due_date !== undefined) patch.due_date = asStr(d.due_date)
+      const normStatus = normalizeTaskStatus(d.status)
+      if (normStatus) patch.status = normStatus
+      if (d.due_date !== undefined) patch.due_date = normalizeDateISO(d.due_date, '')
       if (d.target !== undefined) patch.target = asStr(d.target)
-      ctx.updateTask(id, patch)
+      ctx.updateTask(target.id, patch)
       return { ok: true, message: `已更新待辦「${patch.title || target.title}」` }
     }
 
     case 'complete_task': {
-      const target = ctx.data.tasks.find((t) => t.id === id)
+      const target = resolveByIdOrUniqueName(ctx.data.tasks, action, (t) => t.title)
       if (!target) return { ok: false, message: '找不到欲標記完成的待辦' }
-      ctx.updateTaskStatus(id, 'done')
+      ctx.updateTaskStatus(target.id, 'done')
       return { ok: true, message: `已完成「${target.title}」` }
     }
 
     case 'reopen_task': {
-      const target = ctx.data.tasks.find((t) => t.id === id)
+      const target = resolveByIdOrUniqueName(ctx.data.tasks, action, (t) => t.title)
       if (!target) return { ok: false, message: '找不到欲恢復的待辦' }
-      const st = VALID_TASK_STATUS.has(asStr(d.status)) ? (asStr(d.status) as TaskStatus) : 'inbox'
-      ctx.updateTaskStatus(id, st === 'done' ? 'inbox' : st)
+      const st = normalizeTaskStatus(d.status) || 'inbox'
+      ctx.updateTaskStatus(target.id, st === 'done' ? 'inbox' : st)
       return { ok: true, message: `已恢復「${target.title}」` }
     }
 
     case 'delete_task': {
-      const target = ctx.data.tasks.find((t) => t.id === id)
+      const target = resolveByIdOrUniqueName(ctx.data.tasks, action, (t) => t.title)
       if (!target) return { ok: false, message: '找不到欲刪除的待辦' }
-      ctx.deleteTask(id)
+      ctx.deleteTask(target.id)
       return { ok: true, message: `已刪除待辦「${target.title}」` }
     }
 
     case 'add_schedule': {
       const course_name = asStr(d.course_name)
       if (!course_name) return { ok: false, message: '課表缺少課程名稱' }
-      const dow = Math.max(1, Math.min(7, Number(d.day_of_week) || 1)) as 1 | 2 | 3 | 4 | 5 | 6 | 7
+      const dow = normalizeWeekday(d.day_of_week, 1)
       ctx.addScheduleSlot({
         day_of_week: dow,
         period: asStr(d.period),
-        start_time: asStr(d.start_time, '09:00'),
-        end_time: asStr(d.end_time, '12:00'),
+        start_time: normalizeTimeHHMM(d.start_time, '09:00'),
+        end_time: normalizeTimeHHMM(d.end_time, '12:00'),
         course_name,
         room: asStr(d.room),
         instructor: asStr(d.instructor),
@@ -272,33 +359,41 @@ export function executeAiAction(
     }
 
     case 'update_schedule': {
-      const target = ctx.data.scheduleBase.find((s) => s.id === id)
+      const target = resolveByIdOrUniqueName(ctx.data.scheduleBase, action, (s) => s.course_name)
       if (!target) return { ok: false, message: '找不到欲修改的課表時段' }
-      const patch: Record<string, unknown> = {}
+      const patch: Partial<{
+        day_of_week: 1 | 2 | 3 | 4 | 5 | 6 | 7
+        period: string
+        start_time: string
+        end_time: string
+        course_name: string
+        room: string
+        instructor: string
+      }> = {}
       if (d.day_of_week !== undefined) {
-        patch.day_of_week = Math.max(1, Math.min(7, Number(d.day_of_week) || target.day_of_week))
+        patch.day_of_week = normalizeWeekday(d.day_of_week, target.day_of_week)
       }
       if (d.period !== undefined) patch.period = asStr(d.period)
-      if (d.start_time !== undefined) patch.start_time = asStr(d.start_time, target.start_time)
-      if (d.end_time !== undefined) patch.end_time = asStr(d.end_time, target.end_time)
+      if (d.start_time !== undefined) patch.start_time = normalizeTimeHHMM(d.start_time, target.start_time)
+      if (d.end_time !== undefined) patch.end_time = normalizeTimeHHMM(d.end_time, target.end_time)
       if (d.course_name !== undefined) patch.course_name = asStr(d.course_name, target.course_name)
       if (d.room !== undefined) patch.room = asStr(d.room)
       if (d.instructor !== undefined) patch.instructor = asStr(d.instructor)
-      ctx.updateScheduleSlot(id, patch)
-      return { ok: true, message: `已更新課表「${asStr(patch.course_name, target.course_name)}」` }
+      ctx.updateScheduleSlot(target.id, patch)
+      return { ok: true, message: `已更新課表「${patch.course_name || target.course_name}」` }
     }
 
     case 'delete_schedule': {
-      const target = ctx.data.scheduleBase.find((s) => s.id === id)
+      const target = resolveByIdOrUniqueName(ctx.data.scheduleBase, action, (s) => s.course_name)
       if (!target) return { ok: false, message: '找不到欲刪除的課表時段' }
-      ctx.deleteScheduleSlot(id)
+      ctx.deleteScheduleSlot(target.id)
       return { ok: true, message: `已刪除課表「${target.course_name}」` }
     }
 
     case 'toggle_habit': {
-      const target = ctx.data.habits.find((h) => h.id === id)
+      const target = resolveByIdOrUniqueName(ctx.data.habits, action, (h) => h.title)
       if (!target) return { ok: false, message: '找不到對應的微習慣' }
-      ctx.toggleHabitLog(id, asStr(d.date, today))
+      ctx.toggleHabitLog(target.id, normalizeDateISO(d.date, today))
       return { ok: true, message: `已切換「${target.title}」打卡狀態` }
     }
 
@@ -309,10 +404,17 @@ export function executeAiAction(
       return { ok: true, message: `已新增微習慣「${title}」` }
     }
 
+    case 'delete_habit': {
+      const target = resolveByIdOrUniqueName(ctx.data.habits, action, (h) => h.title)
+      if (!target) return { ok: false, message: '找不到欲刪除的微習慣' }
+      ctx.deleteHabit(target.id)
+      return { ok: true, message: `已刪除微習慣「${target.title}」` }
+    }
+
     case 'add_book': {
       const title = asStr(d.title)
       if (!title) return { ok: false, message: '書單缺少書名' }
-      const st = asStr(d.status)
+      const st = asStr(d.status).toLowerCase()
       const status: BookStatus =
         st === 'reading' || st === 'done' || st === 'hold' ? st : 'want'
       ctx.addBook({
@@ -325,14 +427,21 @@ export function executeAiAction(
     }
 
     case 'update_book_progress': {
-      const target = ctx.data.books.find((b) => b.id === id)
+      const target = resolveByIdOrUniqueName(ctx.data.books, action, (b) => b.title)
       if (!target) return { ok: false, message: '找不到對應書籍' }
       const page = Math.max(0, Number(d.current_page ?? target.current_page))
-      const st = asStr(d.status)
+      const st = asStr(d.status).toLowerCase()
       const status: BookStatus | undefined =
         st === 'reading' || st === 'want' || st === 'done' || st === 'hold' ? st : undefined
-      ctx.updateBookProgress(id, page, status)
+      ctx.updateBookProgress(target.id, page, status)
       return { ok: true, message: `已更新《${target.title}》進度至第 ${page} 頁` }
+    }
+
+    case 'delete_book': {
+      const target = resolveByIdOrUniqueName(ctx.data.books, action, (b) => b.title)
+      if (!target) return { ok: false, message: '找不到欲刪除的書籍' }
+      ctx.deleteBook(target.id)
+      return { ok: true, message: `已刪除書籍《${target.title}》` }
     }
 
     case 'add_counter': {
@@ -340,16 +449,35 @@ export function executeAiAction(
       if (!title) return { ok: false, message: '倒數日缺少名稱' }
       ctx.addCounter({
         title,
-        type: asStr(d.type) === 'countup' ? 'countup' : 'countdown',
-        target_date: asStr(d.target_date, today),
+        type: asStr(d.type).toLowerCase() === 'countup' ? 'countup' : 'countdown',
+        target_date: normalizeDateISO(d.target_date, today),
         pinned: Boolean(d.pinned),
         notes: asStr(d.notes),
       })
       return { ok: true, message: `已新增「${title}」` }
     }
 
+    case 'update_counter': {
+      const target = resolveByIdOrUniqueName(ctx.data.counters, action, (c) => c.title)
+      if (!target) return { ok: false, message: '找不到對應的倒數日' }
+      const patch: Partial<{ title: string; target_date: string; pinned: boolean; notes: string }> = {}
+      if (d.title !== undefined) patch.title = asStr(d.title, target.title)
+      if (d.target_date !== undefined) patch.target_date = normalizeDateISO(d.target_date, target.target_date)
+      if (d.pinned !== undefined) patch.pinned = Boolean(d.pinned)
+      if (d.notes !== undefined) patch.notes = asStr(d.notes)
+      ctx.updateCounter(target.id, patch)
+      return { ok: true, message: `已更新「${patch.title || target.title}」` }
+    }
+
+    case 'delete_counter': {
+      const target = resolveByIdOrUniqueName(ctx.data.counters, action, (c) => c.title)
+      if (!target) return { ok: false, message: '找不到欲刪除的倒數日' }
+      ctx.deleteCounter(target.id)
+      return { ok: true, message: `已刪除「${target.title}」` }
+    }
+
     case 'update_project': {
-      const target = ctx.data.projects.find((p) => p.id === id)
+      const target = resolveByIdOrUniqueName(ctx.data.projects, action, (p) => p.title)
       if (!target) return { ok: false, message: '找不到對應專案' }
       const patch: Partial<{
         title: string
@@ -358,11 +486,11 @@ export function executeAiAction(
         end_date: string
       }> = {}
       if (d.title !== undefined) patch.title = asStr(d.title, target.title)
-      const st = asStr(d.status)
+      const st = asStr(d.status).toLowerCase()
       if (st === 'todo' || st === 'doing' || st === 'done') patch.status = st
       if (d.progress !== undefined) patch.progress = Math.max(0, Math.min(100, Number(d.progress) || 0))
-      if (d.end_date !== undefined) patch.end_date = asStr(d.end_date)
-      ctx.updateProject(id, patch)
+      if (d.end_date !== undefined) patch.end_date = normalizeDateISO(d.end_date, '')
+      ctx.updateProject(target.id, patch)
       return { ok: true, message: `已更新專案「${patch.title || target.title}」` }
     }
 

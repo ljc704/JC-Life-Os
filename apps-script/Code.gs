@@ -1438,9 +1438,13 @@ function handleAiChat_(body) {
     '- delete_schedule (需 id): data 為 {}',
     '- toggle_habit (需 id): data 為 { date?(YYYY-MM-DD，預設今天) }（打卡或取消打卡）',
     '- add_habit: { title }',
+    '- delete_habit (需 id): data 為 {}',
     '- add_book: { title, total_pages(數字), current_page?(數字), status("want"|"reading"|"done"|"hold") }',
     '- update_book_progress (需 id): { current_page(數字), status?("want"|"reading"|"done"|"hold") }',
+    '- delete_book (需 id): data 為 {}',
     '- add_counter: { title, type("countdown"|"countup"), target_date(YYYY-MM-DD), pinned(boolean) }',
+    '- update_counter (需 id): { title?, target_date?, pinned? }',
+    '- delete_counter (需 id): data 為 {}',
     '- update_project (需 id): { title?, status?("todo"|"doing"|"done"), progress?(0..100), end_date? }',
     '- add_subtask: { project_id(對應 projects[].id), title }',
     '- add_quote: { quote, source, tag }',
@@ -1449,18 +1453,27 @@ function handleAiChat_(body) {
     '1. 只要使用者要「改、調、移、延後、提前、改名、完成、刪掉」某筆既有項目，務必從快照比對出最符合的 id，使用 update_*/complete_*/delete_*，絕不要誤用 add_* 重複建立！',
     '2. 若快照中有多個高度相似的項目導致無法確定要改哪一筆，請在 reply 簡短向使用者確認，並回傳 actions: []。',
     '3. 若使用者只是提問（例如「這週哪天有空？」「總結待辦」），請直接根據快照回答於 reply，actions 回傳 []。',
-    '4. 相對日期（明天、後天、這週五、下週一）請依照今天 ' + today + '（' + weekday + '）準確換算為 YYYY-MM-DD。',
+    '4. 相對日期（明天、後天、這週五、下週一）請依照今天 ' + today + '（' + weekday + '）準確換算為 YYYY-MM-DD，時間一律用 HH:mm（補零，如 09:00）。',
   ].join('\n');
 
+  // Normalize conversation history: must start with user and strictly alternate user/model
   const contents = [];
+  const pushTurn = (role, text) => {
+    const cleanText = String(text || '').trim().slice(0, 1500);
+    if (!cleanText) return;
+    if (contents.length === 0 && role === 'model') return;
+    const last = contents[contents.length - 1];
+    if (last && last.role === role) {
+      last.parts[0].text += '\n' + cleanText;
+    } else {
+      contents.push({ role, parts: [{ text: cleanText }] });
+    }
+  };
   history.forEach((h) => {
     if (!h || !h.text) return;
-    contents.push({
-      role: h.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: String(h.text).slice(0, 1500) }],
-    });
+    pushTurn(h.role === 'assistant' ? 'model' : 'user', h.text);
   });
-  contents.push({ role: 'user', parts: [{ text: userMessage }] });
+  pushTurn('user', userMessage);
 
   const endpoint =
     'https://generativelanguage.googleapis.com/v1beta/models/' +
@@ -1497,20 +1510,27 @@ function handleAiChat_(body) {
     }
 
     const payload = JSON.parse(text);
-    const rawOut =
-      payload &&
-      payload.candidates &&
-      payload.candidates[0] &&
-      payload.candidates[0].content &&
-      payload.candidates[0].content.parts &&
-      payload.candidates[0].content.parts[0] &&
-      payload.candidates[0].content.parts[0].text;
+    const parts =
+      (payload &&
+        payload.candidates &&
+        payload.candidates[0] &&
+        payload.candidates[0].content &&
+        payload.candidates[0].content.parts) ||
+      [];
+
+    // Gemini 2.5 / 3.x models may return thought parts (part.thought === true) before the answer part
+    const answerParts = parts.filter((p) => p && !p.thought && typeof p.text === 'string');
+    const fallbackParts = parts.filter((p) => p && typeof p.text === 'string');
+    const rawOut = (answerParts.length ? answerParts : fallbackParts)
+      .map((p) => p.text)
+      .join('\n')
+      .trim();
 
     if (!rawOut) {
       return { ok: false, message: 'Gemini 未回傳有效內容，請再試一次。' };
     }
 
-    const cleaned = String(rawOut)
+    const cleaned = rawOut
       .replace(/^```json\s*/i, '')
       .replace(/^```\s*/i, '')
       .replace(/\s*```$/i, '')
@@ -1520,12 +1540,24 @@ function handleAiChat_(body) {
     try {
       parsed = JSON.parse(cleaned);
     } catch (_parseErr) {
-      return {
-        ok: true,
-        reply: cleaned,
-        actions: [],
-        model,
-      };
+      // Fallback: extract first top-level JSON object if surrounded by prose
+      const firstBrace = cleaned.indexOf('{');
+      const lastBrace = cleaned.lastIndexOf('}');
+      if (firstBrace !== -1 && lastBrace > firstBrace) {
+        try {
+          parsed = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+        } catch (_e2) {
+          parsed = null;
+        }
+      }
+      if (!parsed) {
+        return {
+          ok: true,
+          reply: cleaned,
+          actions: [],
+          model,
+        };
+      }
     }
 
     return {

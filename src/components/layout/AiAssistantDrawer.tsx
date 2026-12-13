@@ -13,6 +13,7 @@ import { useLifeOS } from '../../context/LifeOSContext'
 import {
   buildAiContextSnapshot,
   executeAiAction,
+  formatActionSummary,
   getActionBadgeMeta,
 } from '../../lib/aiActions'
 import {
@@ -174,9 +175,16 @@ export function AiAssistantDrawer({
       role: 'user',
       text,
     }
-    const nextHistory = [...messages, userMsg]
+    const cleanHistory = messages
+      .filter((m) => !m.isError)
       .slice(-8)
-      .map((m) => ({ role: m.role, text: m.text }))
+      .map((m) => {
+        const applied = m.actions
+          ?.filter((a) => a._status === 'applied')
+          .map((a) => formatActionSummary(a))
+        const suffix = applied && applied.length > 0 ? `\n[已套用：${applied.join('；')}]` : ''
+        return { role: m.role, text: m.text + suffix }
+      })
 
     setMessages((prev) => [...prev, userMsg])
     if (!overrideText) setInput('')
@@ -188,7 +196,7 @@ export function AiAssistantDrawer({
 
     const res = await sendAiChatToAppsScript(syncConfig, {
       message: text,
-      history: nextHistory.slice(0, -1),
+      history: cleanHistory,
       contextSnapshot: snapshot,
       today,
       weekday,
@@ -430,7 +438,7 @@ export function AiAssistantDrawer({
                                   )}
                                 </div>
                                 <div className="mt-1 font-medium text-[var(--text-primary)]">
-                                  {act.summary}
+                                  {formatActionSummary(act)}
                                 </div>
                               </div>
 
