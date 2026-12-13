@@ -300,14 +300,14 @@ export function AppShell({
               />
               <span className="truncate">
                 {syncState === 'unconfigured'
-                  ? '尚未綁定試算表'
+                  ? '尚未同步'
                   : syncState === 'syncing'
-                    ? '自動雙向同步中…'
+                    ? '同步中…'
                     : syncState === 'pending'
-                      ? `待自動上傳（${pendingSheetCount}）`
+                      ? `待上傳 (${pendingSheetCount})`
                       : syncState === 'error'
-                        ? '同步異常（點此檢查）'
-                        : '自動雙向同步中'}
+                        ? '同步異常'
+                        : '已同步'}
               </span>
             </span>
             <span className="font-mono-num shrink-0 text-[11px] text-[var(--text-muted)]">
@@ -331,12 +331,12 @@ export function AppShell({
             </span>
             <span className="block text-[10px] leading-tight text-[var(--text-muted)]">
               {syncState === 'syncing'
-                ? '自動同步中…'
+                ? '同步中…'
                 : syncState === 'idle'
-                  ? `已同步 ${syncConfig.lastSyncedAt || ''}`
+                  ? syncConfig.lastSyncedAt || '已同步'
                   : syncState === 'error'
                     ? '同步異常'
-                    : 'S25+ PWA'}
+                    : '離線'}
             </span>
           </div>
         </div>
@@ -446,7 +446,7 @@ export function AppShell({
         className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/96 backdrop-blur-md lg:hidden"
       >
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)]/70 px-3 py-1.5">
-          <span className="text-[11px] font-medium text-[var(--text-muted)]">Lo-Fi 專注電台</span>
+          <span className="text-[11px] font-medium text-[var(--text-muted)]">Lo-Fi</span>
           <LoFiPlayer compact />
         </div>
         <div className="grid grid-cols-5 px-1 pt-1.5 pb-1">

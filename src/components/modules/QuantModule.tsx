@@ -66,7 +66,6 @@ export function QuantModule() {
     <div>
       <PageHeader
         title="程式與量化"
-        subtitle="交易策略邏輯與回測檢討、個人網頁與工具進度、常用程式碼片段庫"
       />
 
       <SubTabs
@@ -115,7 +114,7 @@ export function QuantModule() {
       </Card>
 
       {items.length === 0 ? (
-        <EmptyState text="此分區尚無紀錄" />
+        <EmptyState text="尚無紀錄" />
       ) : (
         <div className="space-y-4">
           {items.map((item) => (

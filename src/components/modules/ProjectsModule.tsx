@@ -287,7 +287,6 @@ export function ProjectsModule() {
     <div>
       <PageHeader
         title="專案與目標"
-        subtitle="支援拖曳卡片切換狀態的 Kanban 看板、多專案重疊期甘特圖與子任務標準模板庫"
       />
 
       <Card className="mb-5">
@@ -343,7 +342,7 @@ export function ProjectsModule() {
                 >
                   <div className="space-y-2.5">
                     {items.length === 0 ? (
-                      <EmptyState text="拖曳專案卡片到此欄" />
+                      <EmptyState text="尚無專案" />
                     ) : (
                       items.map((p) => (
                         <DraggableProjectCard
@@ -389,7 +388,7 @@ export function ProjectsModule() {
           </div>
 
           {data.projects.length === 0 ? (
-            <EmptyState text="尚未建立專案，新增後將自動繪製甘特圖時間軸" />
+            <EmptyState text="尚無專案" />
           ) : (
             <div className="space-y-3 overflow-x-auto">
               {data.projects.map((p) => {
@@ -460,7 +459,7 @@ export function ProjectsModule() {
             </div>
 
             {!selectedProject ? (
-              <EmptyState text="請先在上方新增一個專案，即可開始拆解子任務" />
+              <EmptyState text="請先新增專案" />
             ) : (
               <>
                 <form
@@ -482,7 +481,7 @@ export function ProjectsModule() {
                 </form>
 
                 {activeSubtasks.length === 0 ? (
-                  <EmptyState text="尚未建立子任務，可從右側套用標準模板" />
+                  <EmptyState text="尚無子任務" />
                 ) : (
                   <div className="space-y-2">
                     {activeSubtasks.map((s) => (

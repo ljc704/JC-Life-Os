@@ -76,7 +76,6 @@ export function NewsModule() {
     <div>
       <PageHeader
         title="財經新聞"
-        subtitle="由 Apps Script 每小時定時抓取經濟日報、Yahoo 股市、CNBC、MarketWatch RSS 並自動去重"
         action={
           <div className="flex items-center gap-2">
             <Button size="sm" onClick={() => setActiveModule('system')}>
@@ -122,13 +121,10 @@ export function NewsModule() {
                 </button>
               ))}
             </div>
-            <span className="text-xs text-[var(--text-muted)]">
-              資料表：`11_Finance_News`
-            </span>
           </div>
 
           {filteredNews.length === 0 ? (
-            <EmptyState text="尚未抓取財經新聞。請先於「覆盤與系統」綁定 Apps Script 後，點右上角「立即更新 RSS」或等候每小時排程自動匯入。" />
+            <EmptyState text="尚無新聞，點右上角「更新 RSS」抓取" />
           ) : (
             <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
               {filteredNews.map((item) => {
@@ -242,7 +238,7 @@ export function NewsModule() {
           </div>
 
           {filteredVocab.length === 0 ? (
-            <EmptyState text="生字本尚無符合項目" />
+            <EmptyState text="尚無生字" />
           ) : (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               {filteredVocab.map((v) => (

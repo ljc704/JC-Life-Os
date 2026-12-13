@@ -330,7 +330,6 @@ export function TasksModule() {
     <div>
       <PageHeader
         title="四象限待辦"
-        subtitle="支援直接拖曳任務切換象限（或從收件匣拖入四象限），並隨時可點擊編輯"
       />
 
       {overdueTasks.length > 0 && (
@@ -432,7 +431,7 @@ export function TasksModule() {
                   count={list.length}
                 >
                   {list.length === 0 ? (
-                    <EmptyState text="拖曳任務到此象限，或於上方新增" />
+                    <EmptyState text="尚無任務" />
                   ) : (
                     <div className="space-y-2">
                       {list.map((t) => (
@@ -469,7 +468,7 @@ export function TasksModule() {
         <Card>
           <h2 className="mb-3 text-sm font-semibold">待分類收件匣（點擊下方按鈕快速歸類）</h2>
           {inboxTasks.length === 0 ? (
-            <EmptyState text="收件匣已全部清空歸類！" />
+            <EmptyState text="收件匣已清空" />
           ) : (
             <div className="space-y-2.5">{inboxTasks.map((t) => renderQuickMoveRow(t))}</div>
           )}
@@ -480,7 +479,7 @@ export function TasksModule() {
         <Card>
           <h2 className="mb-3 text-sm font-semibold">兩分鐘內可立刻解決的微任務</h2>
           {twoMinTasks.length === 0 ? (
-            <EmptyState text="目前沒有兩分鐘快辦項目" />
+            <EmptyState text="尚無項目" />
           ) : (
             <div className="space-y-2">
               {twoMinTasks.map((t) => (
@@ -513,7 +512,7 @@ export function TasksModule() {
         <Card>
           <h2 className="mb-3 text-sm font-semibold">委派與等待他人回覆清單</h2>
           {waitingTasks.length === 0 ? (
-            <EmptyState text="目前沒有等待中的事項" />
+            <EmptyState text="尚無等待中項目" />
           ) : (
             <div className="space-y-2.5">{waitingTasks.map((t) => renderQuickMoveRow(t))}</div>
           )}

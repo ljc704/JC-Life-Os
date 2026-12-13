@@ -645,21 +645,21 @@ export function LoFiPlayer({ compact = false }: { compact?: boolean }) {
           </button>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-              <span>Lo-Fi 專注電台</span>
+              <span>Lo-Fi</span>
               {isPlaying && (
                 <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--sage)]" />
               )}
             </div>
             <div className="text-[11px] text-[var(--text-muted)]">
               {timerSec !== null
-                ? `專注倒數 ${formatTimer(timerSec)}`
+                ? `倒數 ${formatTimer(timerSec)}`
                 : sourceMode === 'youtube'
                   ? isPlaying
-                    ? 'YouTube 串流播放中'
-                    : 'YouTube Lo-Fi 模式'
+                    ? 'YouTube 播放中'
+                    : 'YouTube'
                   : isPlaying
-                    ? 'A/B 爵士變奏 · 離線不斷線'
-                    : '點擊播放 Lo-Fi Beats'}
+                    ? '播放中'
+                    : '離線合成'}
             </div>
           </div>
         </div>

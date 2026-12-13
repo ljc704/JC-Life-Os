@@ -104,7 +104,6 @@ export function LifeModule() {
     <div>
       <PageHeader
         title="生活與交通"
-        subtitle="常用火車／高鐵時刻速查、機車加油與保養里程紀錄、出門／返家打包清單"
       />
 
       <SubTabs
@@ -132,7 +131,7 @@ export function LifeModule() {
           </Card>
 
           {transitItems.length === 0 ? (
-            <EmptyState text="尚未新增交通時刻捷徑（可加入台鐵、高鐵或公車常用查詢網址）" />
+            <EmptyState text="尚無時刻捷徑" />
           ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               {transitItems.map((item) => (
@@ -220,7 +219,7 @@ export function LifeModule() {
           </Card>
 
           {scooterItems.length === 0 ? (
-            <EmptyState text="尚未新增機車加油或保養紀錄" />
+            <EmptyState text="尚無保養紀錄" />
           ) : (
             <div className="space-y-3">
               {scooterItems.map((item) => (
@@ -313,7 +312,7 @@ export function LifeModule() {
                   )}
                 </div>
                 {list.length === 0 ? (
-                  <EmptyState text="清單目前為空" />
+                  <EmptyState text="尚無項目" />
                 ) : (
                   <div className="space-y-2">
                     {list.map((it) => (

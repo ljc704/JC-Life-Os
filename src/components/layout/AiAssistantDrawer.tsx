@@ -39,10 +39,10 @@ interface ChatMessage {
 }
 
 const EXAMPLE_PROMPTS = [
-  '幫我看看這週有哪些行程和待辦，哪天比較空？',
-  '把收件匣裡最重要的任務移到 Q1 並設明天截止',
-  '把明天最早的那個行程改到後天同一時間',
-  '幫我今天全部微習慣打卡，並新增明天 20:00 運動 1 小時',
+  '這週哪幾天有空？',
+  '把收件匣要事移到 Q1',
+  '把明天的行程改到後天',
+  '今天微習慣全部打卡',
 ]
 
 export function AiAssistantDrawer({
@@ -267,12 +267,8 @@ export function AiAssistantDrawer({
               <Sparkles className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                Life OS AI 秘書
-              </h2>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                直接說要新增、改期、移動、完成或刪除
-              </p>
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">AI 秘書</h2>
+              <p className="text-[11px] text-[var(--text-muted)]">新增・修改・查詢</p>
             </div>
           </div>
 
@@ -281,7 +277,7 @@ export function AiAssistantDrawer({
               <button
                 type="button"
                 onClick={() => setMessages([])}
-                title="清除對話紀錄"
+                title="清除對話"
                 className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--rust)]"
                 aria-label="清除對話"
               >
@@ -294,7 +290,7 @@ export function AiAssistantDrawer({
                 onClose()
                 setActiveModule('system')
               }}
-              title="前往 AI 與系統設定"
+              title="設定"
               className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-primary)]"
               aria-label="AI 設定"
             >
@@ -321,7 +317,7 @@ export function AiAssistantDrawer({
               onChange={(e) => setAutoApplySafe(e.target.checked)}
               className="accent-[var(--accent)]"
             />
-            <span>新增／修改直接套用（刪除一律需手動確認）</span>
+            <span>新增／修改直接套用（刪除需確認）</span>
           </label>
           <span className="font-mono-num hidden text-[10px] text-[var(--text-muted)] sm:inline">
             Ctrl+J
@@ -331,55 +327,36 @@ export function AiAssistantDrawer({
         {/* Messages Body */}
         <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
           {!connected && (
-            <div className="rounded-2xl border border-[var(--amber)]/35 bg-[var(--amber-soft)] p-3.5 text-xs text-[var(--text-primary)]">
-              <div className="font-semibold text-[var(--amber)]">尚未綁定 Apps Script 後端</div>
-              <p className="mt-1 leading-relaxed text-[var(--text-secondary)]">
-                請先到「覆盤與系統」填入 Apps Script 網址與通關密語，並在 Apps Script 指令碼屬性新增免費的{' '}
-                <code className="rounded bg-[var(--bg-surface)] px-1 py-0.5 font-mono-num text-[11px]">
-                  GEMINI_API_KEY
-                </code>
-                ，即可啟用站內 AI 秘書。
-              </p>
+            <div className="rounded-2xl border border-[var(--amber)]/35 bg-[var(--amber-soft)] p-3 text-xs text-[var(--text-primary)]">
+              <div className="font-semibold text-[var(--amber)]">尚未設定 Apps Script</div>
               <Button
                 type="button"
                 size="sm"
                 variant="primary"
-                className="mt-2.5"
+                className="mt-2"
                 onClick={() => {
                   onClose()
                   setActiveModule('system')
                 }}
               >
-                前往設定 AI 連線
+                前往設定
               </Button>
             </div>
           )}
 
           {messages.length === 0 && (
-            <div className="space-y-3 pt-2">
-              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 text-xs leading-relaxed text-[var(--text-secondary)]">
-                <p className="font-semibold text-[var(--text-primary)]">
-                  我會讀取你目前的課表、行程、待辦、專案、習慣與書單，直接幫你修改！
-                </p>
-                <p className="mt-1">
-                  每次修改都會先顯示「變更提案卡」，你按確認就會立即更新並自動同步到 Google Sheets 與 S25+ 手機。
-                </p>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="text-[11px] font-medium text-[var(--text-muted)]">試試這樣說：</div>
-                {EXAMPLE_PROMPTS.map((prompt) => (
-                  <button
-                    key={prompt}
-                    type="button"
-                    onClick={() => void handleSend(prompt)}
-                    disabled={sending}
-                    className="block w-full cursor-pointer rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-3 py-2 text-left text-xs text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]/50 disabled:opacity-50"
-                  >
-                    「{prompt}」
-                  </button>
-                ))}
-              </div>
+            <div className="space-y-2 pt-1">
+              {EXAMPLE_PROMPTS.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  onClick={() => void handleSend(prompt)}
+                  disabled={sending}
+                  className="block w-full cursor-pointer rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-3 py-2 text-left text-xs text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]/50 disabled:opacity-50"
+                >
+                  {prompt}
+                </button>
+              ))}
             </div>
           )}
 
@@ -491,7 +468,7 @@ export function AiAssistantDrawer({
           {sending && (
             <div className="flex items-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
-              <span>AI 正在比對你的課表與待辦並規劃變更…</span>
+              <span>思考中…</span>
             </div>
           )}
         </div>
@@ -512,7 +489,7 @@ export function AiAssistantDrawer({
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="告訴我怎麼改（例：把明天開會改到週四 10:00、把統計作業移到 Q1）…"
+              placeholder="輸入指令（新增、修改、刪除或查詢）…"
               className="max-h-32 flex-1 resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
             />
             <Button

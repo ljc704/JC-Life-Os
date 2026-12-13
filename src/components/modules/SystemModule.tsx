@@ -34,7 +34,7 @@ import {
   YAxis,
 } from 'recharts'
 import { useLifeOS } from '../../context/LifeOSContext'
-import { GEMINI_QUICK_COMMAND_EXAMPLE, GEMINI_ZONE_SYSTEM_PROMPT } from '../../data/geminiPrompt'
+import { GEMINI_ZONE_SYSTEM_PROMPT } from '../../data/geminiPrompt'
 import { fetchFromAppsScript } from '../../lib/api'
 import {
   doesPassphraseMatchSitePassword,
@@ -507,10 +507,7 @@ export function SystemModule() {
 
   return (
     <div>
-      <PageHeader
-        title="覆盤與系統"
-        subtitle="密碼安全管理、RSS 來源設定、Google Sheets 雙向同步、主題切換與歷史覆盤"
-      />
+      <PageHeader title="覆盤與系統" />
 
       <SubTabs
         active={tab}
@@ -613,16 +610,16 @@ export function SystemModule() {
           <Card>
             <h2 className="flex items-center gap-2 text-sm font-semibold">
               <KeyRound className="h-4 w-4 text-[var(--accent)]" />
-              進站密碼管理（電腦與手機共用同一組）
+              進站密碼
             </h2>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
-              密碼僅以 SHA-256 雜湊儲存並自動透過 Google Sheets 同步至其他裝置；改一次密碼，電腦與 S25+ 手機皆同步生效。
+              電腦與手機共用同一組密碼。
             </p>
             <form onSubmit={(e) => void handleUpdateSitePassword(e)} className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-12">
               <Input
                 type="password"
                 className="sm:col-span-5"
-                placeholder="輸入新密碼（至少 4 碼）"
+                placeholder="新密碼（至少 4 碼）"
                 value={newSitePwd}
                 onChange={(e) => setNewSitePwd(e.target.value)}
                 required
@@ -630,7 +627,7 @@ export function SystemModule() {
               <Input
                 type="password"
                 className="sm:col-span-5"
-                placeholder="再次確認新密碼"
+                placeholder="確認新密碼"
                 value={confirmSitePwd}
                 onChange={(e) => setConfirmSitePwd(e.target.value)}
                 required
@@ -644,15 +641,10 @@ export function SystemModule() {
           {/* Security Isolated Apps Script Config */}
           <Card>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="flex items-center gap-2 text-sm font-semibold">
-                  <Lock className="h-4 w-4 text-[var(--sage)]" />
-                  Google Sheets 全自動雙向同步設定
-                </h2>
-                <p className="mt-1 text-xs text-[var(--text-muted)]">
-                  設定一次後即全程全自動同步（修改 0.6 秒內自動寫回、每 60 秒與切回分頁自動拉取最新資料與 Gemini 專區），免手動點擊；憑證僅存於本機 localStorage。
-                </p>
-              </div>
+              <h2 className="flex items-center gap-2 text-sm font-semibold">
+                <Lock className="h-4 w-4 text-[var(--sage)]" />
+                雲端同步（Google Sheets）
+              </h2>
               <Badge
                 tone={
                   syncState === 'idle'
@@ -667,25 +659,25 @@ export function SystemModule() {
                 {syncState === 'unconfigured'
                   ? '尚未綁定'
                   : syncState === 'syncing'
-                    ? '自動同步中…'
+                    ? '同步中…'
                     : syncState === 'pending'
-                      ? `待補傳 ${pendingSheetCount} 表`
+                      ? `待補傳 ${pendingSheetCount}`
                       : syncState === 'error'
                         ? '連線異常'
-                        : `全自動同步已開啟${syncConfig.lastSyncedAt ? ` · ${syncConfig.lastSyncedAt}` : ''}`}
+                        : `已同步${syncConfig.lastSyncedAt ? ` · ${syncConfig.lastSyncedAt}` : ''}`}
               </Badge>
             </div>
 
             {syncError && (
               <div className="mt-3 rounded-xl border border-[var(--rust)]/30 bg-[var(--rust-soft)] px-3 py-2 text-xs text-[var(--rust)]">
-                最近一次自動同步錯誤：{syncError}（恢復連線或修正憑證後將自動重試）
+                同步錯誤：{syncError}
               </div>
             )}
 
             <form onSubmit={handleSaveConnection} className="mt-4 space-y-3">
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  Apps Script Web App URL
+                  Apps Script 網址
                 </label>
                 <Input
                   type="url"
@@ -696,22 +688,22 @@ export function SystemModule() {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  自訂通關密語（與 Apps Script 指令碼屬性 LIFE_OS_PASSPHRASE 一致）
+                  通關密語
                 </label>
                 <Input
                   type="password"
-                  placeholder="輸入你的通關密語…"
+                  placeholder="輸入通關密語"
                   value={passInput}
                   onChange={(e) => setPassInput(e.target.value)}
                 />
               </div>
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <Button type="submit" variant="primary">
-                  儲存安全設定
+                  儲存
                 </Button>
                 <Button type="button" onClick={() => void syncNow()} disabled={isSyncing}>
                   <RefreshCw className={cn('h-3.5 w-3.5', isSyncing && 'animate-spin')} />
-                  從試算表拉取同步
+                  拉取同步
                 </Button>
                 <Button
                   type="button"
@@ -719,17 +711,17 @@ export function SystemModule() {
                   disabled={isSyncing || !syncConfig.appsScriptUrl || !syncConfig.passphrase}
                 >
                   <UploadCloud className="h-3.5 w-3.5" />
-                  上傳目前資料至試算表
+                  上傳全部
                 </Button>
                 <Button type="button" onClick={handleExportJson}>
-                  <Download className="h-3.5 w-3.5" /> 匯出 JSON 備份
+                  <Download className="h-3.5 w-3.5" /> 匯出備份
                 </Button>
                 <Button
                   type="button"
                   id="btn-import-json"
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  <Upload className="h-3.5 w-3.5" /> 匯入 JSON 還原
+                  <Upload className="h-3.5 w-3.5" /> 匯入還原
                 </Button>
                 <input
                   ref={fileInputRef}
@@ -744,14 +736,9 @@ export function SystemModule() {
             {/* PC <-> S25+ QR Code Quick Pairing */}
             <div className="mt-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-                    <QrCode className="h-4 w-4 text-[var(--accent)]" />
-                    電腦 ↔ S25+ 手機快速配對（免貼網址、同一組登入密碼）
-                  </div>
-                  <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                    用 S25+ 相機掃描下方 QR Code，直接帶入同步設定並輸入與電腦相同的登入密碼，立即雙向同步。
-                  </p>
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                  <QrCode className="h-4 w-4 text-[var(--accent)]" />
+                  手機掃碼配對
                 </div>
                 <Button
                   id="btn-toggle-pair-qr"
@@ -762,7 +749,7 @@ export function SystemModule() {
                   onClick={() => setShowPairQr((s) => !s)}
                 >
                   <QrCode className="h-3.5 w-3.5" />
-                  {showPairQr ? '隱藏配對 QR Code' : '顯示手機配對 QR Code'}
+                  {showPairQr ? '隱藏 QR' : '顯示 QR Code'}
                 </Button>
               </div>
 
@@ -843,7 +830,7 @@ export function SystemModule() {
             </div>
 
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3 text-xs">
-              <span className="text-[var(--text-muted)]">資料管理（預設為完全空白，無假資料）</span>
+              <span className="text-[var(--text-muted)]">資料管理</span>
               <div className="flex gap-2">
                 <Button
                   size="sm"
@@ -885,77 +872,46 @@ export function SystemModule() {
               <div>
                 <h2 className="flex items-center gap-2 text-sm font-semibold">
                   <Sparkles className="h-4 w-4 text-[var(--accent)]" />
-                  站內 Gemini AI 秘書（懂新增、修改、改期、移動、完成與刪除）
+                  Gemini AI 秘書
                 </h2>
-                <p className="mt-1 text-xs text-[var(--text-muted)]">
-                  點右下角「AI 秘書」（或按 Ctrl+J／手機頂部 AI 按鈕），直接用自然語言下指令修改現有行程、待辦、課表、習慣與書單。API Key 僅存在你的 Apps Script 後端，絕不外洩。
+                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                  於 Apps Script 指令碼屬性設定 <code>GEMINI_API_KEY</code> 即可啟用（<code>Ctrl+J</code> 開啟）。
                 </p>
               </div>
-              <Badge
-                tone={
-                  aiConfigured === true ? 'sage' : aiConfigured === false ? 'amber' : 'neutral'
-                }
-              >
-                {aiConfigured === true
-                  ? 'Gemini AI 已就緒'
-                  : aiConfigured === false
-                    ? '尚未設定 Key'
-                    : '點擊檢查狀態'}
-              </Badge>
+              <div className="flex items-center gap-2">
+                {aiConfigured !== null && (
+                  <Badge tone={aiConfigured ? 'sage' : 'amber'}>
+                    {aiConfigured ? '已就緒' : '未設定'}
+                  </Badge>
+                )}
+                <Button
+                  type="button"
+                  id="btn-check-ai-status"
+                  size="sm"
+                  variant="primary"
+                  onClick={() => void handleCheckAiStatus()}
+                  disabled={aiChecking || !syncConfig.appsScriptUrl || !syncConfig.passphrase}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {aiChecking ? '檢查中…' : '測試連線'}
+                </Button>
+              </div>
             </div>
 
             {aiStatusText && (
-              <div className="mt-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+              <div className="mt-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-secondary)]">
                 {aiStatusText}
               </div>
             )}
-
-            <div className="mt-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3 text-xs leading-relaxed text-[var(--text-secondary)]">
-              <div className="font-semibold text-[var(--text-primary)]">3 步驟免費啟用站內 AI：</div>
-              <ol className="mt-1.5 list-decimal space-y-1 pl-4">
-                <li>
-                  前往 Google AI Studio（aistudio.google.com/apikey）免費建立一組 Gemini API Key。
-                </li>
-                <li>
-                  開啟你的 Apps Script → 左側「專案設定」→「指令碼屬性」→ 新增屬性{' '}
-                  <code className="rounded bg-[var(--bg-surface)] px-1 py-0.5 font-mono-num text-[11px]">
-                    GEMINI_API_KEY
-                  </code>{' '}
-                  並貼上金鑰（預設模型 <code className="font-mono-num text-[11px]">gemini-3.5-flash-lite</code>）。
-                </li>
-                <li>
-                  將最新的 <code className="font-mono-num text-[11px]">apps-script/Code.gs</code> 貼上並「部署 → 管理部署作業 → 建立新版本」，再按下方測試即可！
-                </li>
-              </ol>
-            </div>
-
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button
-                type="button"
-                id="btn-check-ai-status"
-                size="sm"
-                variant="primary"
-                onClick={() => void handleCheckAiStatus()}
-                disabled={aiChecking || !syncConfig.appsScriptUrl || !syncConfig.passphrase}
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                {aiChecking ? '檢查中…' : '檢查 AI 連線狀態'}
-              </Button>
-            </div>
           </Card>
 
           {/* S25+ Mobile Notifications & Smart Background Push (PWA + ntfy) */}
           <Card>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="flex items-center gap-2 text-sm font-semibold">
-                  <Smartphone className="h-4 w-4 text-[var(--accent)]" />
-                  S25+ 手機通知與背景智慧提醒（PWA ＋ ntfy）
-                </h2>
-                <p className="mt-1 text-xs text-[var(--text-muted)]">
-                  雙層保障：開啟網頁時由 PWA 原生通知＋震動；關閉分頁後由 Apps Script 透過免費開源 ntfy 準時推播到 S25+ 通知列。
-                </p>
-              </div>
+              <h2 className="flex items-center gap-2 text-sm font-semibold">
+                <Smartphone className="h-4 w-4 text-[var(--accent)]" />
+                手機通知與提醒
+              </h2>
               <Badge
                 tone={
                   notifPerm === 'granted' || (ntfyEnabled && ntfyTopic)
@@ -966,48 +922,37 @@ export function SystemModule() {
                 }
               >
                 {notifPerm === 'granted'
-                  ? 'PWA 通知已授權'
+                  ? '已授權'
                   : notifPerm === 'denied'
-                    ? '瀏覽器已封鎖'
-                    : '待開啟權限'}
+                    ? '已封鎖'
+                    : '待授權'}
               </Badge>
             </div>
 
             {/* Layer 1: Browser / PWA Native Notification */}
-            <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-                    <Bell className="h-3.5 w-3.5 text-[var(--accent)]" />
-                    第一層：PWA 本機原生通知（番茄鐘結束、開啟網頁時課前 15 分鐘）
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                    搭配 S25+ 觸覺震動回饋與柔和提示音，點擊通知直接切回 Life OS。
-                  </div>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {notifPerm !== 'granted' && (
-                    <Button size="sm" variant="primary" onClick={() => void handleRequestBrowserNotif()}>
-                      開啟手機通知權限
-                    </Button>
-                  )}
-                  <Button size="sm" onClick={() => void handleTestLocalNotif()}>
-                    測試本機通知＋震動
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
+                <Bell className="h-3.5 w-3.5 text-[var(--accent)]" />
+                本機通知（番茄鐘、課前 15 分鐘）
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {notifPerm !== 'granted' && (
+                  <Button size="sm" variant="primary" onClick={() => void handleRequestBrowserNotif()}>
+                    開啟權限
                   </Button>
-                </div>
+                )}
+                <Button size="sm" onClick={() => void handleTestLocalNotif()}>
+                  測試通知
+                </Button>
               </div>
             </div>
 
-            {/* Layer 2: Background Push via ntfy (Reliable even when browser is closed on One UI) */}
+            {/* Layer 2: Background Push via ntfy */}
             <form onSubmit={handleSaveNotifySettings} className="mt-4 space-y-3">
-              <div className="text-xs font-semibold text-[var(--text-primary)]">
-                第二層：關閉分頁也 100% 準時響的背景推播（推薦搭配免費 ntfy App）
-              </div>
-
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
                 <div className="sm:col-span-6">
                   <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                    ntfy 私密頻道名稱（請用隨機字串，切勿公開）
+                    ntfy 私密頻道
                   </label>
                   <div className="flex gap-1.5">
                     <Input
@@ -1111,37 +1056,25 @@ export function SystemModule() {
               </div>
             </form>
 
-            <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-xs leading-relaxed text-[var(--text-secondary)]">
-              <div className="font-semibold text-[var(--text-primary)]">
-                Samsung S25+ 3 步驟完成背景通知設定：
-              </div>
-              <ol className="mt-1 list-decimal space-y-0.5 pl-4">
-                <li>在 S25+ 的 Google Play 商店免費安裝開源 App <strong>ntfy</strong>（免註冊帳號、零廣告）。</li>
-                <li>按上方「隨機」產生私密頻道並「儲存通知設定」，再到 ntfy App 點「+」訂閱相同頻道名稱。</li>
-                <li>在 S25+ 系統設定 → 應用程式 → ntfy → 電池選「<strong>不受限制</strong>」（避免 One UI 深層休眠延遲通知），最後於 Apps Script 執行一次 <code>setupAllTriggers</code> 即大功告成！</li>
-              </ol>
-            </div>
+            <p className="mt-3 text-[11px] text-[var(--text-muted)]">
+              於手機 ntfy App 訂閱相同頻道即可接收背景推播。
+            </p>
           </Card>
 
-          {/* Feature I: Daily 07:30 Morning Briefing Auto-Push (Gmail / Telegram) */}
+          {/* Daily Morning Briefing */}
           <Card>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="flex items-center gap-2 text-sm font-semibold">
-                  <Mail className="h-4 w-4 text-[var(--accent)]" />
-                  每日 07:30 晨間簡報自動推播（Gmail / Telegram）
-                </h2>
-                <p className="mt-1 text-xs text-[var(--text-muted)]">
-                  自動彙整今日課表、行程、Q1 要事、置頂倒數、微習慣與最新 3 則財經快訊；設定會自動同步至試算表 18_System_Config。
-                </p>
-              </div>
+              <h2 className="flex items-center gap-2 text-sm font-semibold">
+                <Mail className="h-4 w-4 text-[var(--accent)]" />
+                每日晨間簡報（Gmail / Telegram）
+              </h2>
               <Badge tone={briefingGmailOn || briefingTgOn ? 'sage' : 'neutral'}>
                 {briefingGmailOn && briefingTgOn
                   ? 'Gmail + Telegram'
                   : briefingGmailOn
-                    ? 'Gmail 已啟用'
+                    ? 'Gmail'
                     : briefingTgOn
-                      ? 'Telegram 已啟用'
+                      ? 'Telegram'
                       : '已暫停'}
               </Badge>
             </div>
@@ -1150,28 +1083,28 @@ export function SystemModule() {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
                 <div className="sm:col-span-5">
                   <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                    Gmail 收件信箱（留空預設寄給 Google 帳號本人）
+                    Gmail 收件信箱
                   </label>
                   <Input
                     type="email"
-                    placeholder="you@gmail.com"
+                    placeholder="留空預設寄給本人"
                     value={briefingEmail}
                     onChange={(e) => setBriefingEmail(e.target.value)}
                   />
                 </div>
                 <div className="sm:col-span-4">
                   <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                    Telegram Chat ID（選填，Token 存於 Apps Script）
+                    Telegram Chat ID
                   </label>
                   <Input
-                    placeholder="例：123456789"
+                    placeholder="選填"
                     value={briefingTgChatId}
                     onChange={(e) => setBriefingTgChatId(e.target.value)}
                   />
                 </div>
                 <div className="sm:col-span-3">
                   <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                    每日推播時段（台灣時間）
+                    推播時間
                   </label>
                   <CustomSelect
                     value={briefingHour}
@@ -1189,7 +1122,7 @@ export function SystemModule() {
                     onChange={(e) => setBriefingGmailOn(e.target.checked)}
                     className="accent-[var(--accent)]"
                   />
-                  <span>啟用 Gmail 暖米白 HTML 晨報</span>
+                  <span>Gmail</span>
                 </label>
                 <label className="flex cursor-pointer items-center gap-2">
                   <input
@@ -1198,13 +1131,13 @@ export function SystemModule() {
                     onChange={(e) => setBriefingTgOn(e.target.checked)}
                     className="accent-[var(--accent)]"
                   />
-                  <span>啟用 Telegram Bot 手機推播</span>
+                  <span>Telegram</span>
                 </label>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <Button type="submit" variant="primary">
-                  儲存推播設定
+                  儲存
                 </Button>
                 <Button
                   type="button"
@@ -1212,14 +1145,14 @@ export function SystemModule() {
                   disabled={isSyncing || !syncConfig.appsScriptUrl || !syncConfig.passphrase}
                 >
                   <Send className="h-3.5 w-3.5" />
-                  立即試寄晨間簡報
+                  試寄簡報
                 </Button>
                 <Button
                   type="button"
                   variant="ghost"
                   onClick={() => setShowBriefingPreview((s) => !s)}
                 >
-                  {showBriefingPreview ? '收合預覽' : '預覽今日簡報內容'}
+                  {showBriefingPreview ? '收合預覽' : '預覽'}
                 </Button>
               </div>
             </form>
@@ -1229,21 +1162,14 @@ export function SystemModule() {
                 {briefingPreviewText}
               </pre>
             )}
-
-            <p className="mt-3 text-[11px] text-[var(--text-muted)]">
-              啟用排程：在 Apps Script 貼上最新版 Code.gs 後，執行一次 <code>setupMorningBriefingTrigger</code>（若要使用 Telegram，請在 Apps Script「指令碼屬性」新增 <code>TELEGRAM_BOT_TOKEN</code>）。
-            </p>
           </Card>
 
-          {/* Editable RSS Sources (18_System_Config) */}
+          {/* Editable RSS Sources */}
           <Card>
             <h2 className="flex items-center gap-2 text-sm font-semibold">
               <Rss className="h-4 w-4 text-[var(--amber)]" />
-              財經新聞 RSS 來源管理（18_System_Config）
+              財經新聞 RSS 來源
             </h2>
-            <p className="mt-1 text-xs text-[var(--text-muted)]">
-              已內建實測可用的 4 個中英文財經 RSS；可自由新增或移除，並同步至 Google Sheets 供排程抓取。
-            </p>
 
             <form onSubmit={handleAddRss} className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-12">
               <CustomSelect
@@ -1254,7 +1180,7 @@ export function SystemModule() {
               />
               <Input
                 className="sm:col-span-3"
-                placeholder="媒體名稱（例：工商時報）"
+                placeholder="媒體名稱"
                 value={rssName}
                 onChange={(e) => setRssName(e.target.value)}
                 required
@@ -1262,13 +1188,13 @@ export function SystemModule() {
               <Input
                 type="url"
                 className="sm:col-span-5"
-                placeholder="RSS XML 網址（https://…）"
+                placeholder="RSS 網址"
                 value={rssUrl}
                 onChange={(e) => setRssUrl(e.target.value)}
                 required
               />
               <Button type="submit" variant="primary" className="sm:col-span-2">
-                <Plus className="h-4 w-4" /> 加入來源
+                <Plus className="h-4 w-4" /> 加入
               </Button>
             </form>
 
@@ -1303,26 +1229,15 @@ export function SystemModule() {
           {/* Gemini Zone Prompt Helper */}
           <Card>
             <div className="mb-2 flex items-center justify-between">
-              <div>
-                <h2 className="text-sm font-semibold">Gemini 專區（00_Gemini_Zone）專屬 Prompt</h2>
-                <p className="text-xs text-[var(--text-muted)]">
-                  複製貼給 Gemini（或設為自訂 Gem 系統指令），即可直接生成標準格式匯入 Google Sheets。
-                </p>
-              </div>
+              <h2 className="text-sm font-semibold">Gemini 同步 Prompt</h2>
               <Button size="sm" variant="primary" onClick={() => void copyPrompt()}>
                 {copiedPrompt ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                <span>{copiedPrompt ? '已複製 Prompt' : '一鍵複製 Prompt'}</span>
+                <span>{copiedPrompt ? '已複製' : '複製'}</span>
               </Button>
             </div>
-            <pre className="mt-3 max-h-60 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+            <pre className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-xs leading-relaxed text-[var(--text-secondary)]">
               {GEMINI_ZONE_SYSTEM_PROMPT}
             </pre>
-            <div className="mt-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/60 p-3">
-              <div className="text-xs font-semibold text-[var(--text-primary)]">日常口語交辦範例：</div>
-              <pre className="mt-1 whitespace-pre-wrap text-xs text-[var(--text-secondary)]">
-                {GEMINI_QUICK_COMMAND_EXAMPLE}
-              </pre>
-            </div>
           </Card>
         </div>
       )}
@@ -1384,7 +1299,7 @@ export function SystemModule() {
         <Card>
           <h2 className="mb-4 text-sm font-semibold">個人成長時間軸（自動彙整已完成專案、里程碑與書籍）</h2>
           {growthEvents.length === 0 ? (
-            <EmptyState text="當你完成專案、升學里程碑或讀完書籍時，將自動紀錄於個人成長時間軸" />
+            <EmptyState text="尚無成長紀錄" />
           ) : (
             <div className="space-y-5 border-l-2 border-[var(--border-strong)] pl-5">
               {growthEvents.map((ev, idx) => (
@@ -1418,7 +1333,7 @@ export function SystemModule() {
           </div>
 
           {completedTasks.length === 0 ? (
-            <EmptyState text="尚未有已完成的任務紀錄" />
+            <EmptyState text="尚無已完成任務" />
           ) : (
             <div className="divide-y divide-[var(--border-subtle)]">
               {completedTasks.map((t) => (

@@ -276,7 +276,6 @@ export function CalendarModule() {
     <div>
       <PageHeader
         title="日曆排程"
-        subtitle="手帳風格月曆、可編輯固定週課表與 Gemini 專區自動匯入"
         action={
           tab === 'week' ? (
             <Button size="sm" variant="primary" onClick={() => openAddSlot(1)}>
@@ -460,7 +459,7 @@ export function CalendarModule() {
               {selectedDayEvents.length === 0 &&
               selectedDayDeadlines.length === 0 &&
               selectedDayClasses.length === 0 ? (
-                <EmptyState text="這天尚無行程，點右上角「新增」排入事項" />
+                <EmptyState text="這天尚無行程" />
               ) : (
                 <div className="space-y-2.5">
                   {selectedDayDeadlines.map((p) => (
@@ -559,9 +558,6 @@ export function CalendarModule() {
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold">固定週課表／例行時段底圖</h2>
-              <p className="text-xs text-[var(--text-muted)]">
-                資料表：`02_Schedule_Base`，點擊卡片可隨時修改或刪除
-              </p>
             </div>
             <div className="flex items-center gap-2">
               {!hasWeekendSlots && (
@@ -660,11 +656,8 @@ export function CalendarModule() {
               <div>
                 <h2 className="flex items-center gap-2 text-sm font-semibold">
                   <Sparkles className="h-4 w-4 text-[var(--accent)]" />
-                  00_Gemini_Zone 同步佇列
+                  Gemini 同步佇列
                 </h2>
-                <p className="text-xs text-[var(--text-muted)]">
-                  Gemini 寫入試算表的資料會自動在此顯示並分發至對應分頁
-                </p>
               </div>
               <Button size="sm" variant="primary" onClick={() => syncGeminiZone()}>
                 <Sparkles className="h-3.5 w-3.5" /> 立即歸類待同步（{pendingGemini.length}）
@@ -672,7 +665,7 @@ export function CalendarModule() {
             </div>
 
             {data.geminiZone.length === 0 ? (
-              <EmptyState text="00_Gemini_Zone 目前為空。請使用右側 Prompt 讓 Gemini 直接寫入你的試算表！" />
+              <EmptyState text="尚無待同步項目" />
             ) : (
               <div className="space-y-2.5">
                 {data.geminiZone.map((row) => (
@@ -712,7 +705,7 @@ export function CalendarModule() {
 
           <Card>
             <div className="mb-2 flex items-center justify-between">
-              <h3 className="text-sm font-semibold">給 Gemini 的專屬 Prompt</h3>
+              <h3 className="text-sm font-semibold">Gemini Prompt</h3>
               <Button size="sm" onClick={() => void copyPrompt()}>
                 {copiedPrompt ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                 <span>{copiedPrompt ? '已複製' : '複製'}</span>

@@ -149,7 +149,6 @@ export function FinanceModule() {
     <div>
       <PageHeader
         title="財務與資產"
-        subtitle="個人淨值月度趨勢（現金、台股、美股）、自選股觀察清單與股息紀錄"
       />
 
       <SubTabs
@@ -242,7 +241,7 @@ export function FinanceModule() {
               </Card>
             </>
           ) : (
-            <EmptyState text="尚未記錄月份淨值，請在下方新增第一筆現金／台股／美股月結資料" />
+            <EmptyState text="尚無淨值紀錄" />
           )}
 
           <Card>
@@ -324,7 +323,7 @@ export function FinanceModule() {
           </Card>
 
           {data.watchlist.length === 0 ? (
-            <EmptyState text="觀察清單目前為空" />
+            <EmptyState text="尚無觀察清單" />
           ) : (
             <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
               {data.watchlist.map((w) => (
@@ -399,7 +398,7 @@ export function FinanceModule() {
               <Badge tone="sage">累計 {formatCurrencyTWD(totalDividends)}</Badge>
             </div>
             {sortedDividends.length === 0 ? (
-              <EmptyState text="尚未新增股息紀錄" />
+              <EmptyState text="尚無股息紀錄" />
             ) : (
               <div className="divide-y divide-[var(--border-subtle)]">
                 {sortedDividends.map((d) => (

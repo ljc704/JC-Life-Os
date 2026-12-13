@@ -182,23 +182,18 @@ export function LockScreen({ onUnlocked }: { onUnlocked: () => void }) {
           </h1>
           <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
             {pendingPair
-              ? '已掃描電腦配對碼，請輸入與電腦相同的登入密碼'
+              ? '輸入電腦登入密碼'
               : isFirstSetup
-                ? '首次於此裝置開啟，請選擇同步電腦或建立新系統'
-                : '請輸入個人密碼以解鎖生活管理系統'}
+                ? '選擇同步或建立系統'
+                : '輸入密碼解鎖'}
           </p>
         </div>
 
         {/* Paired via PC QR Code banner */}
         {pendingPair && (
-          <div className="mb-4 flex items-start gap-2.5 rounded-2xl border border-[var(--sage)]/30 bg-[var(--sage-soft)] p-3.5 text-xs text-[var(--sage)]">
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-            <div>
-              <div className="font-semibold">已自動帶入電腦同步設定</div>
-              <p className="mt-0.5 opacity-90">
-                免重貼 Apps Script 網址，輸入與電腦相同的登入密碼後即自動同步全部資料與設定。
-              </p>
-            </div>
+          <div className="mb-4 flex items-center gap-2 rounded-2xl border border-[var(--sage)]/30 bg-[var(--sage-soft)] px-3.5 py-2.5 text-xs font-medium text-[var(--sage)]">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>已帶入同步設定，輸入密碼即同步</span>
           </div>
         )}
 

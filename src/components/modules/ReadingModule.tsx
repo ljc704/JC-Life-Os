@@ -107,7 +107,6 @@ export function ReadingModule() {
     <div>
       <PageHeader
         title="閱讀與書摘"
-        subtitle="純書名與頁數進度條追蹤，以及連動首頁輪播的佳句收藏庫"
       />
 
       <SubTabs
@@ -294,7 +293,7 @@ export function ReadingModule() {
           </div>
 
           {filteredQuotes.length === 0 ? (
-            <EmptyState text="尚未收藏佳句或查無符合項目" />
+            <EmptyState text="尚無佳句" />
           ) : (
             <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
               {filteredQuotes.map((q) => (

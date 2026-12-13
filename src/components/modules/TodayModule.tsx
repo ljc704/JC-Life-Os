@@ -96,7 +96,7 @@ export function TodayModule() {
     <div className="space-y-6">
       <PageHeader
         title="今日總覽"
-        subtitle={`${today}（${getWeekdayName(weekday)}）· 保持節奏，先完成最重要的事`}
+        subtitle={`${today}（${getWeekdayName(weekday)}）`}
         action={
           pendingGemini > 0 ? (
             <Button variant="primary" size="sm" onClick={() => syncGeminiZone()}>
@@ -159,7 +159,7 @@ export function TodayModule() {
             </div>
           ) : (
             <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3.5 text-xs text-[var(--text-muted)]">
-              <span>尚無置頂倒數日或累積日</span>
+              <span>尚無置頂倒數</span>
               <button
                 type="button"
                 onClick={() => setActiveModule('counters')}
@@ -196,7 +196,7 @@ export function TodayModule() {
               </blockquote>
             ) : (
               <p className="mt-3 text-xs leading-relaxed text-[var(--text-muted)]">
-                尚未收藏佳句。前往「閱讀與書摘」加入喜歡的句子後，會在此自動輪播。
+                尚無佳句
               </p>
             )}
           </div>

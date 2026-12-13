@@ -66,7 +66,6 @@ export function ResearchModule() {
     <div>
       <PageHeader
         title="升學與研究"
-        subtitle="研究所長期里程碑、專題／研究計畫進度與證照檢定備考時程"
       />
 
       <SubTabs
@@ -122,7 +121,7 @@ export function ResearchModule() {
       </Card>
 
       {items.length === 0 ? (
-        <EmptyState text="此軌道尚未新增里程碑" />
+        <EmptyState text="尚無里程碑" />
       ) : (
         <div className="space-y-3">
           {items.map((item) => {

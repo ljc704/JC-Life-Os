@@ -153,7 +153,6 @@ export function StudyModule() {
     <div>
       <PageHeader
         title="課業與考試"
-        subtitle="週課表、死線看板、固定五欄複習矩陣與學期 GPA 試算"
       />
 
       <SubTabs
@@ -211,7 +210,7 @@ export function StudyModule() {
             </div>
 
             {filteredMatrix.length === 0 ? (
-              <EmptyState text="尚未建立複習章節，請在下方新增科目與章節" />
+              <EmptyState text="尚無複習章節" />
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[680px] border-collapse text-sm">
@@ -323,13 +322,13 @@ export function StudyModule() {
       {tab === 'timetable' && (
         <Card>
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-sm font-semibold">本學期固定週課表（02_Schedule_Base）</h2>
+            <h2 className="text-sm font-semibold">固定週課表</h2>
             <Button size="sm" onClick={() => setActiveModule('calendar')}>
               前往日曆編輯課表
             </Button>
           </div>
           {data.scheduleBase.length === 0 ? (
-            <EmptyState text="尚未建立固定週課表，請點右上方前往日曆排程新增" />
+            <EmptyState text="尚無課表" />
           ) : (() => {
             const hasWeekend = data.scheduleBase.some((s) => s.day_of_week === 6 || s.day_of_week === 7)
             const days: (1 | 2 | 3 | 4 | 5 | 6 | 7)[] = hasWeekend
@@ -382,7 +381,7 @@ export function StudyModule() {
         <Card>
           <h2 className="mb-3 text-sm font-semibold">考試與作業死線看板</h2>
           {deadlines.length === 0 ? (
-            <EmptyState text="近期沒有考試或作業死線" />
+            <EmptyState text="尚無死線" />
           ) : (
             <div className="space-y-2.5">
               {deadlines.map((d) => {
@@ -490,7 +489,7 @@ export function StudyModule() {
 
           <Card>
             {data.grades.length === 0 ? (
-              <EmptyState text="尚未新增課程成績" />
+              <EmptyState text="尚無成績紀錄" />
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[540px] border-collapse text-sm">

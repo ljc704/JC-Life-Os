@@ -96,7 +96,6 @@ export function CountersModule() {
     <div>
       <PageHeader
         title="倒數與累積"
-        subtitle="每日微習慣年度熱力圖、置頂期限倒數、正向累積日與戒除計時器"
       />
 
       <SubTabs
@@ -210,7 +209,7 @@ export function CountersModule() {
             </div>
 
             {activeHabits.length === 0 ? (
-              <EmptyState text="尚未建立每日微習慣，請先在上方新增 3～6 個想長期累積的小習慣" />
+              <EmptyState text="尚無微習慣" />
             ) : (
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 {activeHabits.map((hb) => {
@@ -315,7 +314,7 @@ export function CountersModule() {
           </Card>
 
           {items.length === 0 ? (
-            <EmptyState text="尚未建立此類計數器" />
+            <EmptyState text="尚無紀錄" />
           ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
               {items.map((item) => (

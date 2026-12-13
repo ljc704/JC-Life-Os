@@ -65,7 +65,6 @@ export function SportsModule() {
     <div>
       <PageHeader
         title="運動與訓練"
-        subtitle="球隊訓練與比賽倒數、體能與跑步里程紀錄、身體疲勞與痠痛警示備忘"
       />
 
       {alerts.length > 0 && (
@@ -128,7 +127,7 @@ export function SportsModule() {
       </Card>
 
       {items.length === 0 ? (
-        <EmptyState text="尚未建立訓練紀錄" />
+        <EmptyState text="尚無紀錄" />
       ) : (
         <div className="space-y-3">
           {items.map((item) => {
