@@ -70,7 +70,40 @@ export async function pushSheetsBatchToAppsScript(
     if (!res.ok) {
       return { ok: false, message: `自動寫入失敗（HTTP ${res.status}）` }
     }
-    return (await res.json()) as SyncResponse
+    const json = (await res.json()) as SyncResponse
+
+    // Backward compatibility: if user's deployed Apps Script is still on v1 (only supports singular upsert_sheet),
+    // automatically fall back to sequential upsert_sheet writes so auto-sync succeeds immediately.
+    if (!json.ok && String(json.message || '').includes('upsert_sheets')) {
+      let lastSyncedAt: string | undefined
+      const entries = Object.entries(sheets) as [keyof LifeOSData, unknown][]
+      for (const [sheetKey, rows] of entries) {
+        if (!Array.isArray(rows)) continue
+        const singleRes = await fetch(config.appsScriptUrl.trim(), {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'upsert_sheet',
+            passphrase: config.passphrase.trim(),
+            sheetKey,
+            rows,
+          }),
+        })
+        if (!singleRes.ok) {
+          return { ok: false, message: `自動寫入 ${sheetKey} 失敗（HTTP ${singleRes.status}）` }
+        }
+        const singleJson = (await singleRes.json()) as SyncResponse
+        if (!singleJson.ok) return singleJson
+        if (singleJson.syncedAt) lastSyncedAt = singleJson.syncedAt
+      }
+      return {
+        ok: true,
+        message: `已透過相容模式自動同步 ${entries.length} 張工作表`,
+        syncedAt: lastSyncedAt,
+      }
+    }
+
+    return json
   } catch (err) {
     return {
       ok: false,
