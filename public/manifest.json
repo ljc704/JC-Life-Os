@@ -1,0 +1,18 @@
+{
+  "name": "JC Life OS｜個人生活管理系統",
+  "short_name": "Life OS",
+  "description": "個人生活管理系統：每日總覽、排程、四象限待辦、專案、課業、閱讀、財經、資產與專注白噪音。",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#F4EFE6",
+  "theme_color": "#F4EFE6",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

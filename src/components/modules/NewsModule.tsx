@@ -1,0 +1,210 @@
+import { ExternalLink, Plus, RefreshCw, Search } from 'lucide-react'
+import { useState } from 'react'
+import { useLifeOS } from '../../context/LifeOSContext'
+import { cn } from '../../lib/utils'
+import { Badge, Button, Card, EmptyState, Input, PageHeader, SubTabs } from '../ui/Primitives'
+
+type NewsTab = 'feed' | 'vocab'
+
+export function NewsModule() {
+  const { data, simulateRssFetch, addVocab } = useLifeOS()
+  const [tab, setTab] = useState<NewsTab>('feed')
+  const [langFilter, setLangFilter] = useState<'ALL' | 'ZH' | 'EN'>('ALL')
+
+  // Vocab form & search
+  const [vWord, setVWord] = useState('')
+  const [vMeaning, setVMeaning] = useState('')
+  const [vContext, setVContext] = useState('')
+  const [vSearch, setVSearch] = useState('')
+
+  const filteredNews =
+    langFilter === 'ALL'
+      ? data.financeNews
+      : data.financeNews.filter((n) => n.lang === langFilter)
+
+  const filteredVocab = data.vocab.filter(
+    (v) =>
+      !vSearch.trim() ||
+      v.word.toLowerCase().includes(vSearch.toLowerCase()) ||
+      v.meaning.includes(vSearch)
+  )
+
+  const handleAddVocab = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!vWord.trim() || !vMeaning.trim()) return
+    addVocab({
+      word: vWord.trim(),
+      meaning: vMeaning.trim(),
+      context: vContext.trim(),
+    })
+    setVWord('')
+    setVMeaning('')
+    setVContext('')
+  }
+
+  return (
+    <div>
+      <PageHeader
+        title="財經新聞"
+        subtitle="Apps Script 每小時定時抓取中英文財經 RSS，並整合財經英文生字本"
+        action={
+          <Button size="sm" onClick={simulateRssFetch}>
+            <RefreshCw className="h-3.5 w-3.5" /> 立即更新 RSS 快訊
+          </Button>
+        }
+      />
+
+      <SubTabs
+        active={tab}
+        onChange={setTab}
+        tabs={[
+          { id: 'feed', label: '自動財經快訊牆', count: data.financeNews.length },
+          { id: 'vocab', label: '財經英文生字本', count: data.vocab.length },
+        ]}
+      />
+
+      {tab === 'feed' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex gap-1.5">
+              {(['ALL', 'ZH', 'EN'] as const).map((l) => (
+                <button
+                  key={l}
+                  type="button"
+                  onClick={() => setLangFilter(l)}
+                  className={cn(
+                    'cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium',
+                    langFilter === l
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                      : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                  )}
+                >
+                  {l === 'ALL' ? '全部中英文' : l === 'ZH' ? '中文媒體（鉅亨／經濟日報）' : '英文媒體（CNBC／MarketWatch）'}
+                </button>
+              ))}
+            </div>
+            <span className="text-xs text-[var(--text-muted)]">
+              資料表：`11_Finance_News` · 自動去重寫入
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+            {filteredNews.map((item) => (
+              <Card key={item.id} hover className="flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Badge tone={item.lang === 'ZH' ? 'accent' : 'slate'}>{item.lang}</Badge>
+                      <Badge tone="neutral">{item.source}</Badge>
+                    </div>
+                    <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
+                      {item.published_at}
+                    </span>
+                  </div>
+                  <h3 className="mt-2.5 text-sm font-semibold leading-snug text-[var(--text-primary)]">
+                    {item.title}
+                  </h3>
+                  <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+                    {item.summary}
+                  </p>
+                </div>
+
+                <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
+                  <a
+                    href={item.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
+                  >
+                    閱讀原文 <ExternalLink className="h-3 w-3" />
+                  </a>
+                  {item.lang === 'EN' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVContext(item.title)
+                        setTab('vocab')
+                      }}
+                      className="cursor-pointer text-xs text-[var(--text-muted)] hover:text-[var(--accent)]"
+                    >
+                      + 隨手存生字
+                    </button>
+                  )}
+                </div>
+              </Card>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab === 'vocab' && (
+        <div className="space-y-4">
+          <Card>
+            <h3 className="mb-3 text-sm font-semibold">隨手記錄財經英文術語</h3>
+            <form onSubmit={handleAddVocab} className="space-y-2.5">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <Input
+                  placeholder="英文術語（例：Basis Points / CapEx）"
+                  value={vWord}
+                  onChange={(e) => setVWord(e.target.value)}
+                  required
+                />
+                <Input
+                  placeholder="中文解釋與重點"
+                  value={vMeaning}
+                  onChange={(e) => setVMeaning(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="flex gap-2">
+                <Input
+                  placeholder="例句或新聞語境（選填）"
+                  value={vContext}
+                  onChange={(e) => setVContext(e.target.value)}
+                />
+                <Button type="submit" variant="primary" className="shrink-0">
+                  <Plus className="h-4 w-4" /> 儲存
+                </Button>
+              </div>
+            </form>
+          </Card>
+
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
+            <Input
+              className="pl-10"
+              placeholder="搜尋術語或中文釋義…"
+              value={vSearch}
+              onChange={(e) => setVSearch(e.target.value)}
+            />
+          </div>
+
+          {filteredVocab.length === 0 ? (
+            <EmptyState text="生字本尚無符合項目" />
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {filteredVocab.map((v) => (
+                <Card key={v.id}>
+                  <div className="flex items-start justify-between gap-2">
+                    <h4 className="font-mono-num text-sm font-semibold text-[var(--accent)]">
+                      {v.word}
+                    </h4>
+                    <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
+                      {v.created_at}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-sm text-[var(--text-primary)]">{v.meaning}</p>
+                  {v.context && (
+                    <p className="mt-2 rounded-lg bg-[var(--bg-canvas)] px-2.5 py-2 text-xs italic text-[var(--text-secondary)]">
+                      "{v.context}"
+                    </p>
+                  )}
+                </Card>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}

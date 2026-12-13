@@ -1,0 +1,651 @@
+/**
+ * ============================================================================
+ * JC Life OS — Google Sheets + Google Apps Script 後端（雙向同步 & 自動排程）
+ * ============================================================================
+ *
+ * 【首次部署步驟】
+ * 1. 建立一份私人 Google 試算表（例：JC_Life_OS_DB）
+ * 2. 點選上方選單「擴充功能 → Apps Script」，將本檔案完整貼入 Code.gs 並儲存
+ * 3. 在 Apps Script 左側「專案設定 → 指令碼屬性」新增一筆屬性：
+ *      屬性名稱：LIFE_OS_PASSPHRASE
+ *      值：你自訂的通關密語（請與網頁前端設定的值完全一致）
+ * 4. 在編輯器上方函式下拉選單執行：
+ *      (a) setupSheets            -> 一鍵建立全部工作表與欄位標題 + 預設 RSS 來源
+ *      (b) setupHourlyRssTrigger  -> 建立每小時自動抓取中英文財經 RSS 排程
+ *      (c) fetchFinanceNewsRSS    -> （選用）立刻先抓一次財經新聞測試
+ * 5. 點選右上角「部署 → 新增部署作業 → 網頁應用程式」：
+ *      - 執行身分：我
+ *      - 誰可以存取：所有人（安全性由 LIFE_OS_PASSPHRASE 每次讀寫強制驗證）
+ * 6. 複製產生的「網頁應用程式網址 (.../exec)」，貼到 JC Life OS 網站的
+ *    「覆盤與系統 → 同步設定與主題」，輸入通關密語並儲存即可開始雙向同步！
+ */
+
+const PASSPHRASE_PROP_KEY = 'LIFE_OS_PASSPHRASE';
+const MAX_NEWS_ROWS = 150;
+
+/**
+ * 所有工作表名稱與前端 JSON 鍵名對照表
+ */
+const SHEET_SCHEMAS = {
+  geminiZone: {
+    name: '00_Gemini_Zone',
+    headers: ['id', 'target_module', 'payload_type', 'content', 'status', 'created_at'],
+  },
+  calendar: {
+    name: '01_Calendar',
+    headers: ['id', 'title', 'date', 'start_time', 'end_time', 'category', 'is_recurring', 'notes'],
+    booleans: ['is_recurring'],
+  },
+  scheduleBase: {
+    name: '02_Schedule_Base',
+    headers: ['id', 'day_of_week', 'period', 'start_time', 'end_time', 'course_name', 'room', 'instructor'],
+    numbers: ['day_of_week'],
+  },
+  tasks: {
+    name: '03_Tasks',
+    headers: ['id', 'title', 'status', 'due_date', 'target', 'created_at', 'completed_at'],
+  },
+  projects: {
+    name: '04_Projects',
+    headers: ['id', 'title', 'category', 'status', 'start_date', 'end_date', 'progress'],
+    numbers: ['progress'],
+  },
+  subtasks: {
+    name: '05_Subtasks',
+    headers: ['id', 'project_id', 'title', 'is_done', 'sort_order'],
+    booleans: ['is_done'],
+    numbers: ['sort_order'],
+  },
+  studyMatrix: {
+    name: '06_Study_Matrix',
+    headers: ['id', 'course', 'chapter', 'read_1', 'read_2', 'past_exam', 'mock_exam', 'notes'],
+    booleans: ['read_1', 'read_2', 'past_exam', 'mock_exam'],
+  },
+  grades: {
+    name: '07_Grades_GPA',
+    headers: ['id', 'semester', 'course', 'credits', 'score', 'is_required'],
+    numbers: ['credits', 'score'],
+    booleans: ['is_required'],
+  },
+  gradResearch: {
+    name: '08_Grad_Research',
+    headers: ['id', 'track', 'milestone', 'target_date', 'status', 'notes'],
+  },
+  books: {
+    name: '09_Books',
+    headers: ['id', 'title', 'status', 'current_page', 'total_pages', 'updated_at'],
+    numbers: ['current_page', 'total_pages'],
+  },
+  quotes: {
+    name: '10_Quotes',
+    headers: ['id', 'quote', 'source', 'tag'],
+  },
+  financeNews: {
+    name: '11_Finance_News',
+    headers: ['id', 'lang', 'source', 'title', 'summary', 'url', 'published_at'],
+  },
+  vocab: {
+    name: '12_Vocab',
+    headers: ['id', 'word', 'meaning', 'context', 'created_at'],
+  },
+  netWorth: {
+    name: '13_NetWorth',
+    headers: ['month', 'cash', 'tw_stock', 'us_stock', 'total', 'notes'],
+    numbers: ['cash', 'tw_stock', 'us_stock', 'total'],
+  },
+  watchlist: {
+    name: '14_Watchlist',
+    headers: ['id', 'ticker', 'market', 'name', 'target_price', 'thesis'],
+  },
+  dividends: {
+    name: '14_Dividends',
+    headers: ['id', 'date', 'ticker', 'name', 'market', 'amount_twd'],
+    numbers: ['amount_twd'],
+  },
+  quantDev: {
+    name: '15_Quant_Dev',
+    headers: ['id', 'area', 'title', 'status', 'log_notes', 'code_snippet', 'updated_at'],
+  },
+  counters: {
+    name: '16_Counters',
+    headers: ['id', 'type', 'title', 'target_date', 'pinned', 'notes'],
+    booleans: ['pinned'],
+  },
+  sportsLife: {
+    name: '17_Sports_Life',
+    headers: ['id', 'domain', 'title', 'value_or_date', 'status', 'notes'],
+  },
+  systemConfig: {
+    name: '18_System_Config',
+    headers: ['key', 'value', 'description'],
+  },
+};
+
+const DEFAULT_RSS_CONFIG = [
+  ['rss_zh_cnyes', 'https://news.cnyes.com/rss/v1/news/cat/tw_stock', 'ZH|鉅亨網'],
+  ['rss_zh_udn', 'https://money.udn.com/rssfeed/news/1001/5591', 'ZH|經濟日報'],
+  ['rss_en_cnbc', 'https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664', 'EN|CNBC'],
+  ['rss_en_mw', 'https://feeds.content.dowjones.io/public/rss/mw_topstories', 'EN|MarketWatch'],
+];
+
+/* ============================================================================
+ * 1. 一鍵初始化試算表 & 定時觸發器
+ * ========================================================================== */
+
+/**
+ * 執行一次即可建立全部工作表與標題列，並寫入預設財經 RSS 清單
+ */
+function setupSheets() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const keys = Object.keys(SHEET_SCHEMAS);
+
+  keys.forEach((key) => {
+    const schema = SHEET_SCHEMAS[key];
+    let sheet = ss.getSheetByName(schema.name);
+    if (!sheet) {
+      sheet = ss.insertSheet(schema.name);
+    }
+    if (sheet.getLastRow() === 0) {
+      sheet.appendRow(schema.headers);
+      sheet.setFrozenRows(1);
+      sheet.getRange(1, 1, 1, schema.headers.length).setFontWeight('bold');
+    }
+  });
+
+  // 寫入預設 RSS 設定（若 18_System_Config 只有標題列）
+  const configSheet = ss.getSheetByName(SHEET_SCHEMAS.systemConfig.name);
+  if (configSheet && configSheet.getLastRow() <= 1) {
+    DEFAULT_RSS_CONFIG.forEach((row) => configSheet.appendRow(row));
+  }
+
+  Logger.log('JC Life OS 所有工作表初始化完成！');
+}
+
+/**
+ * 建立每小時自動抓取中英文財經新聞 RSS 與檢查 Gemini 專區的排程
+ */
+function setupHourlyRssTrigger() {
+  const triggers = ScriptApp.getProjectTriggers();
+  triggers.forEach((t) => {
+    const fn = t.getHandlerFunction();
+    if (fn === 'fetchFinanceNewsRSS' || fn === 'processGeminiZone') {
+      ScriptApp.deleteTrigger(t);
+    }
+  });
+
+  ScriptApp.newTrigger('fetchFinanceNewsRSS').timeBased().everyHours(1).create();
+  ScriptApp.newTrigger('processGeminiZone').timeBased().everyMinutes(15).create();
+  Logger.log('已建立每小時 RSS 排程與每 15 分鐘 Gemini 專區自動分發排程！');
+}
+
+/* ============================================================================
+ * 2. 安全驗證（通關密語）
+ * ========================================================================== */
+
+function verifyPassphrase_(incoming) {
+  const expected = PropertiesService.getScriptProperties().getProperty(PASSPHRASE_PROP_KEY);
+  if (!expected) {
+    return {
+      ok: false,
+      message: '後端尚未設定指令碼屬性 LIFE_OS_PASSPHRASE，請至 Apps Script 專案設定新增。',
+    };
+  }
+  if (!incoming || String(incoming).trim() !== String(expected).trim()) {
+    return { ok: false, message: '通關密語錯誤，已拒絕存取。' };
+  }
+  return { ok: true };
+}
+
+function jsonOutput_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(
+    ContentService.MimeType.JSON
+  );
+}
+
+/* ============================================================================
+ * 3. Web App HTTP 入口：doGet（讀取） & doPost（寫入）
+ * ========================================================================== */
+
+function doGet(e) {
+  const params = (e && e.parameter) || {};
+  const auth = verifyPassphrase_(params.passphrase);
+  if (!auth.ok) {
+    return jsonOutput_({ ok: false, message: auth.message });
+  }
+
+  const action = params.action || 'read_all';
+
+  try {
+    if (action === 'ping') {
+      return jsonOutput_({
+        ok: true,
+        message: 'JC Life OS Apps Script 連線成功！',
+        syncedAt: formatNowTaipei_(),
+      });
+    }
+
+    if (action === 'fetch_rss') {
+      const added = fetchFinanceNewsRSS();
+      const news = readSheetAsObjects_('financeNews');
+      return jsonOutput_({
+        ok: true,
+        message: `RSS 更新完成，新增 ${added} 則不重複快訊。`,
+        added,
+        data: { financeNews: news },
+        syncedAt: formatNowTaipei_(),
+      });
+    }
+
+    // 每次讀取全站資料前，自動解析 00_Gemini_Zone 的 pending 項目
+    const geminiSyncedCount = processGeminiZone();
+    const allData = readAllData_();
+
+    return jsonOutput_({
+      ok: true,
+      message:
+        geminiSyncedCount > 0
+          ? `同步完成，並從 00_Gemini_Zone 自動歸類 ${geminiSyncedCount} 筆新資料。`
+          : '同步完成',
+      geminiSyncedCount,
+      data: allData,
+      syncedAt: formatNowTaipei_(),
+    });
+  } catch (err) {
+    return jsonOutput_({
+      ok: false,
+      message: '讀取失敗：' + (err && err.message ? err.message : String(err)),
+    });
+  }
+}
+
+function doPost(e) {
+  try {
+    const raw = (e && e.postData && e.postData.contents) || '{}';
+    const body = JSON.parse(raw);
+
+    const auth = verifyPassphrase_(body.passphrase);
+    if (!auth.ok) {
+      return jsonOutput_({ ok: false, message: auth.message });
+    }
+
+    const action = body.action || 'upsert_sheet';
+
+    if (action === 'upsert_sheet') {
+      const key = body.sheetKey;
+      const rows = body.rows;
+      if (!SHEET_SCHEMAS[key] || !Array.isArray(rows)) {
+        return jsonOutput_({ ok: false, message: `無效的資料表鍵名或資料格式：${key}` });
+      }
+      writeObjectsToSheet_(key, rows);
+      return jsonOutput_({
+        ok: true,
+        message: `已同步寫入 ${SHEET_SCHEMAS[key].name}`,
+        syncedAt: formatNowTaipei_(),
+      });
+    }
+
+    if (action === 'sync_all') {
+      const fullData = body.data || {};
+      let updatedCount = 0;
+      Object.keys(SHEET_SCHEMAS).forEach((key) => {
+        if (Array.isArray(fullData[key])) {
+          writeObjectsToSheet_(key, fullData[key]);
+          updatedCount++;
+        }
+      });
+      return jsonOutput_({
+        ok: true,
+        message: `已將完整資料寫入 ${updatedCount} 張工作表`,
+        syncedAt: formatNowTaipei_(),
+      });
+    }
+
+    if (action === 'gemini_ingest') {
+      const items = Array.isArray(body.items) ? body.items : [body.item || body];
+      const ss = SpreadsheetApp.getActiveSpreadsheet();
+      const sheet = ss.getSheetByName(SHEET_SCHEMAS.geminiZone.name);
+      items.forEach((it) => {
+        const contentStr =
+          typeof it.content === 'string' ? it.content : JSON.stringify(it.content || {});
+        sheet.appendRow([
+          it.id || 'gm_' + Date.now(),
+          it.target_module || 'tasks',
+          it.payload_type || 'task',
+          contentStr,
+          'pending',
+          formatNowTaipei_(),
+        ]);
+      });
+      const processed = processGeminiZone();
+      return jsonOutput_({
+        ok: true,
+        message: `已接收並自動分發 ${processed} 筆 Gemini 資料`,
+        syncedAt: formatNowTaipei_(),
+      });
+    }
+
+    if (action === 'fetch_rss') {
+      const added = fetchFinanceNewsRSS();
+      return jsonOutput_({
+        ok: true,
+        message: `RSS 更新完成，新增 ${added} 則快訊`,
+        added,
+        data: { financeNews: readSheetAsObjects_('financeNews') },
+        syncedAt: formatNowTaipei_(),
+      });
+    }
+
+    return jsonOutput_({ ok: false, message: `未知的 action：${action}` });
+  } catch (err) {
+    return jsonOutput_({
+      ok: false,
+      message: '寫入失敗：' + (err && err.message ? err.message : String(err)),
+    });
+  }
+}
+
+/* ============================================================================
+ * 4. Gemini 專區自動解析與分發（00_Gemini_Zone）
+ * ========================================================================== */
+
+function processGeminiZone() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_SCHEMAS.geminiZone.name);
+  if (!sheet || sheet.getLastRow() <= 1) return 0;
+
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0];
+  const idxTarget = headers.indexOf('target_module');
+  const idxType = headers.indexOf('payload_type');
+  const idxContent = headers.indexOf('content');
+  const idxStatus = headers.indexOf('status');
+
+  const today = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
+  let syncedCount = 0;
+
+  for (let r = 1; r < values.length; r++) {
+    const status = String(values[r][idxStatus] || '').trim().toLowerCase();
+    if (status !== 'pending') continue;
+
+    const target = String(values[r][idxTarget] || '').trim().toLowerCase();
+    const payloadType = String(values[r][idxType] || '').trim().toLowerCase();
+    const rawContent = String(values[r][idxContent] || '').trim();
+    if (!rawContent) continue;
+
+    let parsed = null;
+    try {
+      parsed = JSON.parse(rawContent);
+    } catch (_) {
+      parsed = null;
+    }
+
+    if (target === 'calendar' || payloadType === 'event') {
+      const calSheet = ss.getSheetByName(SHEET_SCHEMAS.calendar.name);
+      const p = parsed || { title: rawContent };
+      calSheet.appendRow([
+        'cal_' + Date.now() + '_' + r,
+        p.title || 'Gemini 匯入行程',
+        p.date || today,
+        p.start_time || '09:00',
+        p.end_time || '10:00',
+        p.category || '一般',
+        Boolean(p.is_recurring),
+        p.notes || '來自 00_Gemini_Zone',
+      ]);
+    } else if (target === 'subtasks' || payloadType === 'subtask_list') {
+      const subSheet = ss.getSheetByName(SHEET_SCHEMAS.subtasks.name);
+      const projects = readSheetAsObjects_('projects');
+      const p = parsed || { project_title: '', items: [rawContent] };
+      const matched = projects.find((pr) =>
+        String(pr.title || '').includes(String(p.project_title || ''))
+      );
+      const projectId = (matched && matched.id) || (projects[0] && projects[0].id) || 'prj_1';
+      const list = Array.isArray(p.items) ? p.items : [rawContent];
+      list.forEach((itemTitle, idx) => {
+        subSheet.appendRow([
+          'sub_' + Date.now() + '_' + r + '_' + idx,
+          projectId,
+          String(itemTitle),
+          false,
+          100 + idx,
+        ]);
+      });
+    } else if (target === 'books' || payloadType === 'book') {
+      const bookSheet = ss.getSheetByName(SHEET_SCHEMAS.books.name);
+      const p = parsed || { title: rawContent };
+      bookSheet.appendRow([
+        'b_' + Date.now() + '_' + r,
+        p.title || rawContent,
+        p.status || 'want',
+        Number(p.current_page || 0),
+        Number(p.total_pages || 300),
+        today,
+      ]);
+    } else if (target === 'quotes' || payloadType === 'quote') {
+      const quoteSheet = ss.getSheetByName(SHEET_SCHEMAS.quotes.name);
+      const p = parsed || { quote: rawContent };
+      quoteSheet.appendRow([
+        'q_' + Date.now() + '_' + r,
+        p.quote || rawContent,
+        p.source || 'Gemini 摘錄',
+        p.tag || '摘錄',
+      ]);
+    } else {
+      // 預設歸入 03_Tasks
+      const taskSheet = ss.getSheetByName(SHEET_SCHEMAS.tasks.name);
+      const p = parsed || { title: rawContent };
+      taskSheet.appendRow([
+        't_' + Date.now() + '_' + r,
+        p.title || rawContent,
+        p.status || 'inbox',
+        p.due_date || '',
+        p.target || 'Gemini',
+        today,
+        '',
+      ]);
+    }
+
+    sheet.getRange(r + 1, idxStatus + 1).setValue('synced');
+    syncedCount++;
+  }
+
+  return syncedCount;
+}
+
+/* ============================================================================
+ * 5. 中英文財經新聞 RSS 自動抓取與去重（11_Finance_News）
+ * ========================================================================== */
+
+function fetchFinanceNewsRSS() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const configRows = readSheetAsObjects_('systemConfig').filter((r) =>
+    String(r.key || '').startsWith('rss_')
+  );
+  const newsSheet = ss.getSheetByName(SHEET_SCHEMAS.financeNews.name);
+  if (!newsSheet) return 0;
+
+  const existing = readSheetAsObjects_('financeNews');
+  const seenKeys = new Set();
+  existing.forEach((item) => {
+    if (item.url) seenKeys.add(String(item.url).trim());
+    if (item.title) seenKeys.add(String(item.title).trim());
+  });
+
+  const newRows = [];
+
+  configRows.forEach((cfg) => {
+    const feedUrl = String(cfg.value || '').trim();
+    if (!feedUrl) return;
+
+    const descParts = String(cfg.description || 'EN|RSS').split('|');
+    const lang = descParts[0] === 'ZH' ? 'ZH' : 'EN';
+    const source = descParts[1] || cfg.key;
+
+    try {
+      const res = UrlFetchApp.fetch(feedUrl, {
+        muteHttpExceptions: true,
+        followRedirects: true,
+        headers: { 'User-Agent': 'JC-Life-OS-RSS/1.0' },
+      });
+      if (res.getResponseCode() !== 200) return;
+
+      const xml = XmlService.parse(res.getContentText());
+      const root = xml.getRootElement();
+      const channel = root.getChild('channel');
+      const items = channel ? channel.getChildren('item') : root.getChildren('entry');
+
+      items.slice(0, 8).forEach((el, idx) => {
+        const title = cleanText_(getChildText_(el, 'title'));
+        const link = getLink_(el);
+        const summary = cleanText_(
+          getChildText_(el, 'description') || getChildText_(el, 'summary')
+        ).slice(0, 180);
+        const pubRaw =
+          getChildText_(el, 'pubDate') ||
+          getChildText_(el, 'updated') ||
+          getChildText_(el, 'published');
+        const publishedAt = formatFeedDate_(pubRaw);
+
+        if (!title || seenKeys.has(title) || (link && seenKeys.has(link))) return;
+        seenKeys.add(title);
+        if (link) seenKeys.add(link);
+
+        newRows.push([
+          'fn_' + Date.now() + '_' + idx,
+          lang,
+          source,
+          title,
+          summary,
+          link,
+          publishedAt,
+        ]);
+      });
+    } catch (err) {
+      Logger.log('RSS 抓取失敗 (' + source + '): ' + err);
+    }
+  });
+
+  if (newRows.length > 0) {
+    // 讓最新新聞排在最上方：讀取舊資料合併後整批覆寫並保留最新 MAX_NEWS_ROWS 筆
+    const combined = newRows.concat(
+      existing.map((n) => [n.id, n.lang, n.source, n.title, n.summary, n.url, n.published_at])
+    );
+    const trimmed = combined.slice(0, MAX_NEWS_ROWS);
+    newsSheet.clearContents();
+    newsSheet.appendRow(SHEET_SCHEMAS.financeNews.headers);
+    if (trimmed.length > 0) {
+      newsSheet
+        .getRange(2, 1, trimmed.length, SHEET_SCHEMAS.financeNews.headers.length)
+        .setValues(trimmed);
+    }
+  }
+
+  return newRows.length;
+}
+
+/* ============================================================================
+ * 6. 試算表讀寫共用輔助函式
+ * ========================================================================== */
+
+function readAllData_() {
+  const result = {};
+  Object.keys(SHEET_SCHEMAS).forEach((key) => {
+    result[key] = readSheetAsObjects_(key);
+  });
+  return result;
+}
+
+function readSheetAsObjects_(key) {
+  const schema = SHEET_SCHEMAS[key];
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(schema.name);
+  if (!sheet || sheet.getLastRow() <= 1) return [];
+
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0].map((h) => String(h).trim());
+  const boolSet = new Set(schema.booleans || []);
+  const numSet = new Set(schema.numbers || []);
+
+  const rows = [];
+  for (let r = 1; r < values.length; r++) {
+    const rowArr = values[r];
+    const hasAnyValue = rowArr.some((cell) => cell !== '' && cell !== null && cell !== undefined);
+    if (!hasAnyValue) continue;
+
+    const obj = {};
+    headers.forEach((h, c) => {
+      let val = rowArr[c];
+      if (val instanceof Date) {
+        val = Utilities.formatDate(val, 'Asia/Taipei', 'yyyy-MM-dd');
+      }
+      if (boolSet.has(h)) {
+        obj[h] = val === true || String(val).toLowerCase() === 'true';
+      } else if (numSet.has(h)) {
+        obj[h] = Number(val) || 0;
+      } else {
+        obj[h] = val === null || val === undefined ? '' : String(val);
+      }
+    });
+    rows.push(obj);
+  }
+  return rows;
+}
+
+function writeObjectsToSheet_(key, objects) {
+  const schema = SHEET_SCHEMAS[key];
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(schema.name);
+  if (!sheet) {
+    sheet = ss.insertSheet(schema.name);
+  }
+
+  sheet.clearContents();
+  sheet.appendRow(schema.headers);
+  if (!objects || objects.length === 0) return;
+
+  const matrix = objects.map((obj) =>
+    schema.headers.map((h) => {
+      const v = obj[h];
+      return v === undefined || v === null ? '' : v;
+    })
+  );
+  sheet.getRange(2, 1, matrix.length, schema.headers.length).setValues(matrix);
+}
+
+function getChildText_(el, name) {
+  const child = el.getChild(name) || el.getChild(name, el.getNamespace());
+  return child ? child.getText() : '';
+}
+
+function getLink_(el) {
+  const linkEl = el.getChild('link') || el.getChild('link', el.getNamespace());
+  if (!linkEl) return '';
+  const href = linkEl.getAttribute('href');
+  return href ? href.getValue() : linkEl.getText();
+}
+
+function cleanText_(str) {
+  return String(str || '')
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatFeedDate_(raw) {
+  if (!raw) return formatNowTaipei_();
+  try {
+    const dt = new Date(raw);
+    if (isNaN(dt.getTime())) return formatNowTaipei_();
+    return Utilities.formatDate(dt, 'Asia/Taipei', 'yyyy-MM-dd HH:mm');
+  } catch (_) {
+    return formatNowTaipei_();
+  }
+}
+
+function formatNowTaipei_() {
+  return Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd HH:mm');
+}
