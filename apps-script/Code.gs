@@ -119,6 +119,16 @@ const SHEET_SCHEMAS = {
     name: '18_System_Config',
     headers: ['key', 'value', 'description'],
   },
+  habits: {
+    name: '19_Habits',
+    headers: ['id', 'title', 'category', 'active', 'created_at'],
+    booleans: ['active'],
+  },
+  habitLogs: {
+    name: '20_Habit_Logs',
+    headers: ['id', 'habit_id', 'date', 'done'],
+    booleans: ['done'],
+  },
 };
 
 const DEFAULT_RSS_CONFIG = [
@@ -162,7 +172,7 @@ function setupSheets() {
 }
 
 /**
- * 建立每小時自動抓取中英文財經新聞 RSS 與檢查 Gemini 專區的排程
+ * 建立每小時自動抓取中英文財經新聞 RSS 與每 15 分鐘檢查 Gemini 專區的排程
  */
 function setupHourlyRssTrigger() {
   const triggers = ScriptApp.getProjectTriggers();
@@ -176,6 +186,31 @@ function setupHourlyRssTrigger() {
   ScriptApp.newTrigger('fetchFinanceNewsRSS').timeBased().everyHours(1).create();
   ScriptApp.newTrigger('processGeminiZone').timeBased().everyMinutes(15).create();
   Logger.log('已建立每小時 RSS 排程與每 15 分鐘 Gemini 專區自動分發排程！');
+}
+
+/**
+ * 建立每日早上 07:30（台灣時間）自動發送晨間簡報（Gmail / Telegram）的排程
+ */
+function setupMorningBriefingTrigger() {
+  const triggers = ScriptApp.getProjectTriggers();
+  triggers.forEach((t) => {
+    if (t.getHandlerFunction() === 'sendMorningBriefing') {
+      ScriptApp.deleteTrigger(t);
+    }
+  });
+
+  const cfgMap = readConfigMap_();
+  const hour = Math.max(0, Math.min(23, Number(cfgMap['briefing_hour']) || 7));
+
+  ScriptApp.newTrigger('sendMorningBriefing')
+    .timeBased()
+    .inTimezone('Asia/Taipei')
+    .atHour(hour)
+    .nearMinute(30)
+    .everyDays(1)
+    .create();
+
+  Logger.log('已建立每日 ' + hour + ':30（台灣時間）晨間簡報自動推播排程！');
 }
 
 /* ============================================================================
@@ -232,6 +267,15 @@ function doGet(e) {
         message: `RSS 更新完成，新增 ${added} 則不重複快訊。`,
         added,
         data: { financeNews: news },
+        syncedAt: formatNowTaipei_(),
+      });
+    }
+
+    if (action === 'send_briefing_now') {
+      const report = sendMorningBriefing();
+      return jsonOutput_({
+        ok: report.ok,
+        message: report.message,
         syncedAt: formatNowTaipei_(),
       });
     }
@@ -686,3 +730,324 @@ function formatFeedDate_(raw) {
 function formatNowTaipei_() {
   return Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd HH:mm');
 }
+
+/* ============================================================================
+ * 7. 每日 07:30 晨間簡報自動推播（Gmail HTML + Telegram Bot）
+ * ========================================================================== */
+
+function readConfigMap_() {
+  const rows = readSheetAsObjects_('systemConfig');
+  const map = {};
+  rows.forEach((r) => {
+    if (r.key) map[String(r.key).trim()] = String(r.value || '').trim();
+  });
+  return map;
+}
+
+function diffDaysISO_(fromISO, toISO) {
+  if (!fromISO || !toISO) return 0;
+  const p1 = fromISO.split('-').map(Number);
+  const p2 = toISO.split('-').map(Number);
+  const t1 = Date.UTC(p1[0], p1[1] - 1, p1[2]);
+  const t2 = Date.UTC(p2[0], p2[1] - 1, p2[2]);
+  return Math.round((t2 - t1) / 86400000);
+}
+
+function escapeHtml_(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * 彙整今日課表、行程、Q1 要事、置頂倒數、微習慣與最新 3 則財經新聞並發送 Gmail / Telegram
+ */
+function sendMorningBriefing() {
+  const now = new Date();
+  const today = Utilities.formatDate(now, 'Asia/Taipei', 'yyyy-MM-dd');
+  const isoDay = Number(Utilities.formatDate(now, 'Asia/Taipei', 'u')); // 1=Mon..7=Sun
+  const weekdayNames = ['', '週一', '週二', '週三', '週四', '週五', '週六', '週日'];
+  const weekdayLabel = weekdayNames[isoDay] || '';
+
+  const cfgMap = readConfigMap_();
+  const props = PropertiesService.getScriptProperties();
+
+  // 先自動同步 Gemini 專區，確保早上收到最新行程與待辦
+  try {
+    processGeminiZone();
+  } catch (_) {}
+
+  const scheduleBase = readSheetAsObjects_('scheduleBase')
+    .filter((s) => Number(s.day_of_week) === isoDay)
+    .map((s) => ({
+      time: `${s.start_time}–${s.end_time}`,
+      title: s.course_name,
+      sub: [s.room, '固定課表'].filter(Boolean).join(' · '),
+    }));
+
+  const todayEvents = readSheetAsObjects_('calendar')
+    .filter((c) => c.date === today)
+    .map((c) => ({
+      time: `${c.start_time}–${c.end_time}`,
+      title: c.title,
+      sub: c.notes || c.category,
+    }));
+
+  const agenda = scheduleBase.concat(todayEvents).sort((a, b) => a.time.localeCompare(b.time));
+
+  const tasks = readSheetAsObjects_('tasks');
+  const q1Tasks = tasks.filter((t) => t.status === 'q1');
+  const overdueTasks = tasks.filter(
+    (t) => t.status !== 'done' && t.due_date && diffDaysISO_(today, t.due_date) < 0
+  );
+
+  const pinnedCounters = readSheetAsObjects_('counters').filter((c) => c.pinned);
+  const activeHabits = readSheetAsObjects_('habits').filter((h) => h.active);
+  const topNews = readSheetAsObjects_('financeNews').slice(0, 3);
+  const quotes = readSheetAsObjects_('quotes');
+  const dailyQuote = quotes.length > 0 ? quotes[Math.floor(Math.random() * quotes.length)] : null;
+
+  // --- 純文字 / Telegram 版本 ---
+  const lines = [];
+  lines.push(`☀️ JC Life OS 晨間簡報｜${today}（${weekdayLabel}）`);
+  lines.push('');
+
+  lines.push(`📅 今日課表與行程（${agenda.length} 項）`);
+  if (agenda.length === 0) {
+    lines.push('  • 今日無排定行程，適合深度專注');
+  } else {
+    agenda.forEach((a) => lines.push(`  • ${a.time} ${a.title}${a.sub ? '（' + a.sub + '）' : ''}`));
+  }
+  lines.push('');
+
+  lines.push(`🎯 第一象限要事（${q1Tasks.length} 項）`);
+  if (q1Tasks.length === 0) {
+    lines.push('  • 目前無第一象限緊急要事');
+  } else {
+    q1Tasks.forEach((t) => lines.push(`  • ${t.title}${t.due_date ? ' [期限 ' + t.due_date + ']' : ''}`));
+  }
+  if (overdueTasks.length > 0) {
+    lines.push(`  ⚠️ 另有 ${overdueTasks.length} 項逾期任務已順延`);
+  }
+  lines.push('');
+
+  if (pinnedCounters.length > 0) {
+    lines.push('⏳ 置頂倒數與累積');
+    pinnedCounters.forEach((c) => {
+      const delta =
+        c.type === 'countdown'
+          ? diffDaysISO_(today, c.target_date)
+          : diffDaysISO_(c.target_date, today);
+      const label =
+        c.type === 'countdown'
+          ? delta >= 0
+            ? `剩 ${delta} 天`
+            : `已過 ${Math.abs(delta)} 天`
+          : `第 ${Math.max(0, delta)} 天`;
+      lines.push(`  • ${c.title}：${label}`);
+    });
+    lines.push('');
+  }
+
+  if (activeHabits.length > 0) {
+    lines.push(`🔥 今日微習慣（${activeHabits.length} 項）`);
+    lines.push('  ' + activeHabits.map((h) => `☐ ${h.title}`).join('  '));
+    lines.push('');
+  }
+
+  if (topNews.length > 0) {
+    lines.push('📰 最新財經快訊');
+    topNews.forEach((n, i) => {
+      lines.push(`  ${i + 1}. [${n.source}] ${n.title}`);
+      if (n.url) lines.push(`     ${n.url}`);
+    });
+    lines.push('');
+  }
+
+  if (dailyQuote) {
+    lines.push(`💬 「${dailyQuote.quote}」— ${dailyQuote.source}`);
+    lines.push('');
+  }
+
+  lines.push('🔗 開啟 Life OS：https://ljc704.github.io/JC-Life-Os/');
+  const plainBody = lines.join('\n');
+
+  // --- 暖米白紙感 HTML Email 版本 ---
+  const htmlAgenda =
+    agenda.length === 0
+      ? '<p style="color:#8B8073;margin:6px 0;">今日無排定行程，適合深度專注。</p>'
+      : '<ul style="margin:6px 0;padding-left:18px;">' +
+        agenda
+          .map(
+            (a) =>
+              `<li style="margin:4px 0;"><strong style="color:#8A5A3B;">${escapeHtml_(a.time)}</strong> ${escapeHtml_(a.title)} <span style="color:#8B8073;font-size:12px;">${escapeHtml_(a.sub)}</span></li>`
+          )
+          .join('') +
+        '</ul>';
+
+  const htmlQ1 =
+    q1Tasks.length === 0
+      ? '<p style="color:#8B8073;margin:6px 0;">目前無第一象限緊急要事。</p>'
+      : '<ul style="margin:6px 0;padding-left:18px;">' +
+        q1Tasks
+          .map(
+            (t) =>
+              `<li style="margin:4px 0;">${escapeHtml_(t.title)}${t.due_date ? ` <span style="color:#AD4D3A;font-size:12px;">(${escapeHtml_(t.due_date)})</span>` : ''}</li>`
+          )
+          .join('') +
+        '</ul>';
+
+  const htmlCounters =
+    pinnedCounters.length === 0
+      ? ''
+      : `<div style="margin-top:16px;padding-top:14px;border-top:1px solid #E2D9C8;">
+          <h3 style="margin:0 0 8px;font-size:14px;color:#2B251F;">置頂倒數與累積</h3>
+          <ul style="margin:0;padding-left:18px;">
+            ${pinnedCounters
+              .map((c) => {
+                const delta =
+                  c.type === 'countdown'
+                    ? diffDaysISO_(today, c.target_date)
+                    : diffDaysISO_(c.target_date, today);
+                const lbl =
+                  c.type === 'countdown'
+                    ? delta >= 0
+                      ? `剩 ${delta} 天`
+                      : `已過 ${Math.abs(delta)} 天`
+                    : `第 ${Math.max(0, delta)} 天`;
+                return `<li style="margin:4px 0;">${escapeHtml_(c.title)}：<strong style="color:#8A5A3B;">${lbl}</strong></li>`;
+              })
+              .join('')}
+          </ul>
+        </div>`;
+
+  const htmlHabits =
+    activeHabits.length === 0
+      ? ''
+      : `<div style="margin-top:16px;padding-top:14px;border-top:1px solid #E2D9C8;">
+          <h3 style="margin:0 0 8px;font-size:14px;color:#2B251F;">今日微習慣清單</h3>
+          <p style="margin:0;color:#4A6F5A;font-size:13px;">${activeHabits
+            .map((h) => `☐ ${escapeHtml_(h.title)}`)
+            .join('&nbsp;&nbsp;&nbsp;')}</p>
+        </div>`;
+
+  const htmlNews =
+    topNews.length === 0
+      ? ''
+      : `<div style="margin-top:16px;padding-top:14px;border-top:1px solid #E2D9C8;">
+          <h3 style="margin:0 0 8px;font-size:14px;color:#2B251F;">最新財經快訊</h3>
+          <ol style="margin:0;padding-left:18px;">
+            ${topNews
+              .map(
+                (n) =>
+                  `<li style="margin:6px 0;"><span style="color:#62584D;font-size:12px;">[${escapeHtml_(n.source)}]</span> ${
+                    n.url
+                      ? `<a href="${escapeHtml_(n.url)}" style="color:#8A5A3B;text-decoration:none;">${escapeHtml_(n.title)}</a>`
+                      : escapeHtml_(n.title)
+                  }</li>`
+              )
+              .join('')}
+          </ol>
+        </div>`;
+
+  const htmlQuote = dailyQuote
+    ? `<div style="margin-top:16px;padding:12px 14px;background:#EFE9DC;border-radius:10px;font-size:13px;color:#2B251F;">
+        「${escapeHtml_(dailyQuote.quote)}」<div style="margin-top:4px;font-size:12px;color:#62584D;">— ${escapeHtml_(dailyQuote.source)}</div>
+      </div>`
+    : '';
+
+  const htmlBody = `
+    <div style="background:#F4EFE6;padding:24px 14px;font-family:-apple-system,BlinkMacSystemFont,'Noto Sans TC',sans-serif;color:#2B251F;">
+      <div style="max-width:580px;margin:0 auto;background:#FBF9F4;border:1px solid #E2D9C8;border-radius:16px;padding:24px;">
+        <div style="font-size:12px;color:#8B8073;letter-spacing:0.06em;">JC LIFE OS · 晨間簡報</div>
+        <h2 style="margin:6px 0 16px;font-size:20px;color:#2B251F;">${today}（${weekdayLabel}）早安！</h2>
+
+        <h3 style="margin:0 0 6px;font-size:14px;color:#2B251F;">今日課表與行程</h3>
+        ${htmlAgenda}
+
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid #E2D9C8;">
+          <h3 style="margin:0 0 6px;font-size:14px;color:#2B251F;">第一象限要事</h3>
+          ${htmlQ1}
+        </div>
+
+        ${htmlCounters}
+        ${htmlHabits}
+        ${htmlNews}
+        ${htmlQuote}
+
+        <div style="margin-top:20px;padding-top:14px;border-top:1px solid #E2D9C8;text-align:center;">
+          <a href="https://ljc704.github.io/JC-Life-Os/" style="display:inline-block;background:#8A5A3B;color:#FBF9F4;text-decoration:none;padding:10px 20px;border-radius:10px;font-size:13px;font-weight:600;">開啟 JC Life OS</a>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const sentChannels = [];
+  const errors = [];
+
+  // 通道 1：Gmail（預設開啟，除非 briefing_gmail_enabled 明確設為 false）
+  const gmailEnabled = cfgMap['briefing_gmail_enabled'] !== 'false';
+  if (gmailEnabled) {
+    try {
+      const recipient = cfgMap['briefing_email'] || Session.getActiveUser().getEmail();
+      if (recipient) {
+        MailApp.sendEmail({
+          to: recipient,
+          subject: `JC Life OS 晨間簡報｜${today}（${weekdayLabel}）`,
+          body: plainBody,
+          htmlBody: htmlBody,
+        });
+        sentChannels.push(`Gmail (${recipient})`);
+      }
+    } catch (err) {
+      errors.push('Gmail 寄送失敗：' + (err && err.message ? err.message : String(err)));
+    }
+  }
+
+  // 通道 2：Telegram Bot（有設定 TELEGRAM_BOT_TOKEN 與 chat_id 即自動推播）
+  const tgEnabled = cfgMap['briefing_tg_enabled'] !== 'false';
+  const tgToken = props.getProperty('TELEGRAM_BOT_TOKEN');
+  const tgChatId = cfgMap['briefing_tg_chat_id'] || props.getProperty('TELEGRAM_CHAT_ID');
+  if (tgEnabled && tgToken && tgChatId) {
+    try {
+      const tgRes = UrlFetchApp.fetch(
+        `https://api.telegram.org/bot${tgToken}/sendMessage`,
+        {
+          method: 'post',
+          contentType: 'application/json',
+          muteHttpExceptions: true,
+          payload: JSON.stringify({
+            chat_id: tgChatId,
+            text: plainBody,
+            disable_web_page_preview: true,
+          }),
+        }
+      );
+      if (tgRes.getResponseCode() === 200) {
+        sentChannels.push('Telegram');
+      } else {
+        errors.push(`Telegram 回應 HTTP ${tgRes.getResponseCode()}`);
+      }
+    } catch (err) {
+      errors.push('Telegram 發送失敗：' + (err && err.message ? err.message : String(err)));
+    }
+  }
+
+  if (sentChannels.length === 0) {
+    const msg =
+      errors.length > 0
+        ? errors.join('；')
+        : '尚未啟用任何推播通道（請確認 Gmail 收件信箱或 Telegram Bot 設定）。';
+    Logger.log(msg);
+    return { ok: false, message: msg };
+  }
+
+  const okMsg =
+    `已發送晨間簡報至：${sentChannels.join('、')}` +
+    (errors.length > 0 ? `（部分警告：${errors.join('；')}）` : '');
+  Logger.log(okMsg);
+  return { ok: true, message: okMsg };
+}
+

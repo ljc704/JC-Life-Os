@@ -4,11 +4,13 @@ import {
   Download,
   KeyRound,
   Lock,
+  Mail,
   Moon,
   Plus,
   RefreshCw,
   Rss,
   Search,
+  Send,
   Sun,
   Trash2,
   UploadCloud,
@@ -26,7 +28,7 @@ import {
 import { useLifeOS } from '../../context/LifeOSContext'
 import { GEMINI_QUICK_COMMAND_EXAMPLE, GEMINI_ZONE_SYSTEM_PROMPT } from '../../data/geminiPrompt'
 import { setSitePassword } from '../../lib/auth'
-import { addDaysISO, cn, getTodayISO } from '../../lib/utils'
+import { addDaysISO, cn, diffDays, getTodayISO, getTodayWeekday, getWeekdayName } from '../../lib/utils'
 import {
   Badge,
   Button,
@@ -43,6 +45,13 @@ type SystemTab = 'weekly' | 'timeline' | 'archive' | 'settings'
 const LANG_OPTIONS = [
   { value: 'ZH', label: '中文 ZH' },
   { value: 'EN', label: '英文 EN' },
+]
+
+const BRIEFING_HOUR_OPTIONS = [
+  { value: '6', label: '每天 06:30' },
+  { value: '7', label: '每天 07:30（預設）' },
+  { value: '8', label: '每天 08:30' },
+  { value: '9', label: '每天 09:30' },
 ]
 
 export function SystemModule() {
@@ -65,6 +74,7 @@ export function SystemModule() {
     showToast,
     upsertSystemConfig,
     deleteSystemConfig,
+    sendMorningBriefingNow,
   } = useLifeOS()
 
   const [tab, setTab] = useState<SystemTab>('settings')
@@ -82,7 +92,91 @@ export function SystemModule() {
   const [rssName, setRssName] = useState('')
   const [rssUrl, setRssUrl] = useState('')
 
+  // Morning briefing settings (stored in 18_System_Config & auto-synced)
+  const getCfg = (k: string, fallback = '') =>
+    data.systemConfig.find((c) => c.key === k)?.value ?? fallback
+  const [briefingEmail, setBriefingEmail] = useState(() => getCfg('briefing_email'))
+  const [briefingGmailOn, setBriefingGmailOn] = useState(
+    () => getCfg('briefing_gmail_enabled', 'true') !== 'false'
+  )
+  const [briefingTgOn, setBriefingTgOn] = useState(
+    () => getCfg('briefing_tg_enabled', 'false') === 'true'
+  )
+  const [briefingTgChatId, setBriefingTgChatId] = useState(() => getCfg('briefing_tg_chat_id'))
+  const [briefingHour, setBriefingHour] = useState(() => getCfg('briefing_hour', '7'))
+  const [showBriefingPreview, setShowBriefingPreview] = useState(false)
+
   const today = getTodayISO()
+
+  const briefingPreviewText = useMemo(() => {
+    const weekday = getTodayWeekday()
+    const classes = data.scheduleBase
+      .filter((s) => s.day_of_week === weekday)
+      .map((s) => `${s.start_time}–${s.end_time} ${s.course_name}`)
+    const events = data.calendar
+      .filter((c) => c.date === today)
+      .map((c) => `${c.start_time}–${c.end_time} ${c.title}`)
+    const agenda = [...classes, ...events].sort()
+    const q1 = data.tasks.filter((t) => t.status === 'q1')
+    const pinned = data.counters.filter((c) => c.pinned)
+    const activeHabits = data.habits.filter((h) => h.active)
+    const topNews = data.financeNews.slice(0, 3)
+
+    const lines = [
+      `☀️ JC Life OS 晨間簡報｜${today}（${getWeekdayName(weekday)}）`,
+      '',
+      `📅 今日課表與行程（${agenda.length} 項）`,
+      ...(agenda.length ? agenda.map((a) => `  • ${a}`) : ['  • 今日無排定行程']),
+      '',
+      `🎯 第一象限要事（${q1.length} 項）`,
+      ...(q1.length ? q1.map((t) => `  • ${t.title}`) : ['  • 目前無第一象限緊急要事']),
+    ]
+    if (pinned.length) {
+      lines.push('', '⏳ 置頂倒數與累積')
+      pinned.forEach((c) => {
+        const d = c.type === 'countdown' ? diffDays(today, c.target_date) : diffDays(c.target_date, today)
+        lines.push(`  • ${c.title}：${c.type === 'countdown' ? `剩 ${d} 天` : `第 ${Math.max(0, d)} 天`}`)
+      })
+    }
+    if (activeHabits.length) {
+      lines.push('', `🔥 今日微習慣（${activeHabits.length} 項）`)
+      lines.push('  ' + activeHabits.map((h) => `☐ ${h.title}`).join('  '))
+    }
+    if (topNews.length) {
+      lines.push('', '📰 最新財經快訊')
+      topNews.forEach((n, idx) => lines.push(`  ${idx + 1}. [${n.source}] ${n.title}`))
+    }
+    return lines.join('\n')
+  }, [data, today])
+
+  const handleSaveBriefing = (e: React.FormEvent) => {
+    e.preventDefault()
+    upsertSystemConfig({
+      key: 'briefing_email',
+      value: briefingEmail.trim(),
+      description: '晨間簡報 Gmail 收件信箱（留空預設寄給 Google 帳號本人）',
+    })
+    upsertSystemConfig({
+      key: 'briefing_gmail_enabled',
+      value: briefingGmailOn ? 'true' : 'false',
+      description: '是否啟用 Gmail 晨間簡報',
+    })
+    upsertSystemConfig({
+      key: 'briefing_tg_enabled',
+      value: briefingTgOn ? 'true' : 'false',
+      description: '是否啟用 Telegram 晨間簡報',
+    })
+    upsertSystemConfig({
+      key: 'briefing_tg_chat_id',
+      value: briefingTgChatId.trim(),
+      description: 'Telegram Chat ID（Bot Token 請存於 Apps Script 指令碼屬性 TELEGRAM_BOT_TOKEN）',
+    })
+    upsertSystemConfig({
+      key: 'briefing_hour',
+      value: briefingHour,
+      description: '晨間簡報每日寄送小時（台灣時間，修改後於 Apps Script 重跑 setupMorningBriefingTrigger 生效）',
+    })
+  }
 
   // Real last-7-days completed task counts (zero fake numbers!)
   const weeklyChartData = useMemo(() => {
@@ -408,6 +502,118 @@ export function SystemModule() {
                 </Button>
               </div>
             </div>
+          </Card>
+
+          {/* Feature I: Daily 07:30 Morning Briefing Auto-Push (Gmail / Telegram) */}
+          <Card>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="flex items-center gap-2 text-sm font-semibold">
+                  <Mail className="h-4 w-4 text-[var(--accent)]" />
+                  每日 07:30 晨間簡報自動推播（Gmail / Telegram）
+                </h2>
+                <p className="mt-1 text-xs text-[var(--text-muted)]">
+                  自動彙整今日課表、行程、Q1 要事、置頂倒數、微習慣與最新 3 則財經快訊；設定會自動同步至試算表 18_System_Config。
+                </p>
+              </div>
+              <Badge tone={briefingGmailOn || briefingTgOn ? 'sage' : 'neutral'}>
+                {briefingGmailOn && briefingTgOn
+                  ? 'Gmail + Telegram'
+                  : briefingGmailOn
+                    ? 'Gmail 已啟用'
+                    : briefingTgOn
+                      ? 'Telegram 已啟用'
+                      : '已暫停'}
+              </Badge>
+            </div>
+
+            <form onSubmit={handleSaveBriefing} className="mt-4 space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+                <div className="sm:col-span-5">
+                  <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                    Gmail 收件信箱（留空預設寄給 Google 帳號本人）
+                  </label>
+                  <Input
+                    type="email"
+                    placeholder="you@gmail.com"
+                    value={briefingEmail}
+                    onChange={(e) => setBriefingEmail(e.target.value)}
+                  />
+                </div>
+                <div className="sm:col-span-4">
+                  <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                    Telegram Chat ID（選填，Token 存於 Apps Script）
+                  </label>
+                  <Input
+                    placeholder="例：123456789"
+                    value={briefingTgChatId}
+                    onChange={(e) => setBriefingTgChatId(e.target.value)}
+                  />
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                    每日推播時段（台灣時間）
+                  </label>
+                  <CustomSelect
+                    value={briefingHour}
+                    onChange={setBriefingHour}
+                    options={BRIEFING_HOUR_OPTIONS}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 text-xs text-[var(--text-secondary)]">
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={briefingGmailOn}
+                    onChange={(e) => setBriefingGmailOn(e.target.checked)}
+                    className="accent-[var(--accent)]"
+                  />
+                  <span>啟用 Gmail 暖米白 HTML 晨報</span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={briefingTgOn}
+                    onChange={(e) => setBriefingTgOn(e.target.checked)}
+                    className="accent-[var(--accent)]"
+                  />
+                  <span>啟用 Telegram Bot 手機推播</span>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Button type="submit" variant="primary">
+                  儲存推播設定
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => void sendMorningBriefingNow()}
+                  disabled={isSyncing || !syncConfig.appsScriptUrl || !syncConfig.passphrase}
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  立即試寄晨間簡報
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setShowBriefingPreview((s) => !s)}
+                >
+                  {showBriefingPreview ? '收合預覽' : '預覽今日簡報內容'}
+                </Button>
+              </div>
+            </form>
+
+            {showBriefingPreview && (
+              <pre className="mt-3 max-h-64 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+                {briefingPreviewText}
+              </pre>
+            )}
+
+            <p className="mt-3 text-[11px] text-[var(--text-muted)]">
+              啟用排程：在 Apps Script 貼上最新版 Code.gs 後，執行一次 <code>setupMorningBriefingTrigger</code>（若要使用 Telegram，請在 Apps Script「指令碼屬性」新增 <code>TELEGRAM_BOT_TOKEN</code>）。
+            </p>
           </Card>
 
           {/* Editable RSS Sources (18_System_Config) */}

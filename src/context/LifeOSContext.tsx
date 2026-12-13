@@ -15,6 +15,8 @@ import type {
   GeminiZoneItem,
   GradResearchItem,
   GradeRow,
+  HabitItem,
+  HabitLogItem,
   LifeOSData,
   ModuleId,
   NetWorthRow,
@@ -161,9 +163,16 @@ interface LifeOSContextValue {
   toggleSportsLifeDone: (id: string) => void
   resetPackingList: (bucket: 'out' | 'home') => void
 
-  // System Config
+  // System Config & Morning Briefing
   upsertSystemConfig: (row: SystemConfigRow) => void
   deleteSystemConfig: (key: string) => void
+  sendMorningBriefingNow: () => Promise<void>
+
+  // Daily Habits & Heatmap
+  addHabit: (title: string, category?: string) => void
+  updateHabit: (id: string, patch: Partial<Omit<HabitItem, 'id'>>) => void
+  deleteHabit: (id: string) => void
+  toggleHabitLog: (habitId: string, dateISO?: string) => void
 }
 
 const LifeOSContext = createContext<LifeOSContextValue | null>(null)
@@ -1394,6 +1403,93 @@ export function LifeOSProvider({ children }: { children: React.ReactNode }) {
     )
   }
 
+  const sendMorningBriefingNow = async () => {
+    const cfg = syncConfigRef.current
+    if (!isRemoteConfigured(cfg)) {
+      showToast('請先綁定 Apps Script 網址與通關密語，即可發送 Gmail／Telegram 晨間簡報', 'warn')
+      return
+    }
+    // Ensure latest briefing settings in 18_System_Config are synced before triggering send
+    if (dirtySheetsRef.current.size > 0) {
+      await flushDirtySheets()
+    }
+    setIsSyncing(true)
+    try {
+      const res = await fetchFromAppsScript(cfg, 'send_briefing_now')
+      if (res.ok) {
+        showToast(res.message || '晨間簡報已發送，請檢查信箱或 Telegram！', 'success')
+      } else {
+        showToast(res.message, 'warn')
+      }
+    } finally {
+      setIsSyncing(false)
+    }
+  }
+
+  // Daily Habits & Heatmap (19_Habits & 20_Habit_Logs)
+  const addHabit = (title: string, category = '日常') => {
+    const clean = title.trim()
+    if (!clean) return
+    const item: HabitItem = {
+      id: makeId('hb'),
+      title: clean,
+      category: category.trim() || '日常',
+      active: true,
+      created_at: getTodayISO(),
+    }
+    commitAndSync((prev) => ({ ...prev, habits: [...prev.habits, item] }), ['habits'])
+    showToast('已新增每日微習慣', 'success')
+  }
+
+  const updateHabit = (id: string, patch: Partial<Omit<HabitItem, 'id'>>) => {
+    commitAndSync(
+      (prev) => ({
+        ...prev,
+        habits: prev.habits.map((h) => (h.id === id ? { ...h, ...patch } : h)),
+      }),
+      ['habits']
+    )
+    showToast('已更新習慣設定', 'success')
+  }
+
+  const deleteHabit = (id: string) => {
+    commitAndSync(
+      (prev) => ({
+        ...prev,
+        habits: prev.habits.filter((h) => h.id !== id),
+        habitLogs: prev.habitLogs.filter((l) => l.habit_id !== id),
+      }),
+      ['habits', 'habitLogs']
+    )
+  }
+
+  const toggleHabitLog = (habitId: string, dateISO = getTodayISO()) => {
+    commitAndSync(
+      (prev) => {
+        const existing = prev.habitLogs.find(
+          (l) => l.habit_id === habitId && l.date === dateISO
+        )
+        let habitLogs: HabitLogItem[]
+        if (existing) {
+          if (existing.done) {
+            habitLogs = prev.habitLogs.filter((l) => l.id !== existing.id)
+          } else {
+            habitLogs = prev.habitLogs.map((l) =>
+              l.id === existing.id ? { ...l, done: true } : l
+            )
+          }
+        } else {
+          habitLogs = [
+            ...prev.habitLogs,
+            { id: makeId('hl'), habit_id: habitId, date: dateISO, done: true },
+          ]
+        }
+        return { ...prev, habitLogs }
+      },
+      ['habitLogs']
+    )
+  }
+
   const syncState: AutoSyncState = !remoteReady
     ? 'unconfigured'
     : isSyncing
@@ -1493,6 +1589,11 @@ export function LifeOSProvider({ children }: { children: React.ReactNode }) {
       resetPackingList,
       upsertSystemConfig,
       deleteSystemConfig,
+      sendMorningBriefingNow,
+      addHabit,
+      updateHabit,
+      deleteHabit,
+      toggleHabitLog,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [activeModule, themePreset, themeMode, data, syncConfig, isSyncing, syncState, syncError, pendingSheetCount, toast]

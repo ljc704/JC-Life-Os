@@ -233,6 +233,23 @@ export interface SystemConfigRow {
   description: string
 }
 
+// 19_Habits
+export interface HabitItem {
+  id: string
+  title: string
+  category: string
+  active: boolean
+  created_at: string
+}
+
+// 20_Habit_Logs
+export interface HabitLogItem {
+  id: string
+  habit_id: string
+  date: string // YYYY-MM-DD
+  done: boolean
+}
+
 export interface SyncConfig {
   appsScriptUrl: string
   passphrase: string
@@ -261,4 +278,6 @@ export interface LifeOSData {
   counters: CounterItem[]
   sportsLife: SportsLifeItem[]
   systemConfig: SystemConfigRow[]
+  habits: HabitItem[]
+  habitLogs: HabitLogItem[]
 }

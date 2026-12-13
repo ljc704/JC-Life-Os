@@ -20,7 +20,7 @@ export function isRemoteConfigured(config: SyncConfig): boolean {
  */
 export async function fetchFromAppsScript(
   config: SyncConfig,
-  action: 'read_all' | 'fetch_rss' | 'ping' = 'read_all'
+  action: 'read_all' | 'fetch_rss' | 'ping' | 'send_briefing_now' = 'read_all'
 ): Promise<SyncResponse> {
   if (!isRemoteConfigured(config)) {
     return {

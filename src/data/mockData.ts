@@ -50,6 +50,8 @@ export function createEmptyData(): LifeOSData {
     counters: [],
     sportsLife: [],
     systemConfig: VERIFIED_DEFAULT_RSS,
+    habits: [],
+    habitLogs: [],
   }
 }
 
