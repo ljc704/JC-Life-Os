@@ -1,4 +1,5 @@
 import {
+  Bell,
   Check,
   Copy,
   Download,
@@ -11,6 +12,8 @@ import {
   Rss,
   Search,
   Send,
+  Shuffle,
+  Smartphone,
   Sun,
   Trash2,
   UploadCloud,
@@ -28,6 +31,13 @@ import {
 import { useLifeOS } from '../../context/LifeOSContext'
 import { GEMINI_QUICK_COMMAND_EXAMPLE, GEMINI_ZONE_SYSTEM_PROMPT } from '../../data/geminiPrompt'
 import { setSitePassword } from '../../lib/auth'
+import {
+  getNotificationPermission,
+  playGentleChime,
+  requestNotificationPermission,
+  sendLocalNotification,
+  type NotifPermissionState,
+} from '../../lib/notifications'
 import { addDaysISO, cn, diffDays, getTodayISO, getTodayWeekday, getWeekdayName } from '../../lib/utils'
 import {
   Badge,
@@ -54,6 +64,12 @@ const BRIEFING_HOUR_OPTIONS = [
   { value: '9', label: '每天 09:30' },
 ]
 
+const HABIT_REMINDER_HOURS = [
+  { value: '20', label: '每晚 20:30' },
+  { value: '21', label: '每晚 21:30（預設）' },
+  { value: '22', label: '每晚 22:30' },
+]
+
 export function SystemModule() {
   const {
     data,
@@ -75,6 +91,7 @@ export function SystemModule() {
     upsertSystemConfig,
     deleteSystemConfig,
     sendMorningBriefingNow,
+    testPushNotification,
   } = useLifeOS()
 
   const [tab, setTab] = useState<SystemTab>('settings')
@@ -175,6 +192,100 @@ export function SystemModule() {
       key: 'briefing_hour',
       value: briefingHour,
       description: '晨間簡報每日寄送小時（台灣時間，修改後於 Apps Script 重跑 setupMorningBriefingTrigger 生效）',
+    })
+  }
+
+  // S25+ Mobile Notification & ntfy Push State
+  const [notifPerm, setNotifPerm] = useState<NotifPermissionState>(() => getNotificationPermission())
+  const [ntfyTopic, setNtfyTopic] = useState(() => getCfg('ntfy_topic'))
+  const [ntfyEnabled, setNtfyEnabled] = useState(
+    () => getCfg('notify_ntfy_enabled', 'true') !== 'false'
+  )
+  const [eventNotifyOn, setEventNotifyOn] = useState(
+    () => getCfg('notify_event_enabled', 'true') !== 'false'
+  )
+  const [deadlineNotifyOn, setDeadlineNotifyOn] = useState(
+    () => getCfg('notify_deadline_enabled', 'true') !== 'false'
+  )
+  const [habitNotifyOn, setHabitNotifyOn] = useState(
+    () => getCfg('notify_habit_enabled', 'true') !== 'false'
+  )
+  const [habitNotifyHour, setHabitNotifyHour] = useState(() => getCfg('notify_habit_hour', '21'))
+  const [copiedTopic, setCopiedTopic] = useState(false)
+
+  const handleRequestBrowserNotif = async () => {
+    const res = await requestNotificationPermission()
+    setNotifPerm(res)
+    if (res === 'granted') {
+      playGentleChime()
+      await sendLocalNotification(
+        '✅ JC Life OS 通知已啟用',
+        '番茄鐘結束與前景行程前 15 分鐘提醒已就緒！',
+        'jc-life-os-welcome'
+      )
+      showToast('已開啟手機／瀏覽器原生通知權限', 'success')
+    } else if (res === 'denied') {
+      showToast('通知權限已被封鎖，請至瀏覽器網站設定手動允許通知', 'warn')
+    }
+  }
+
+  const handleTestLocalNotif = async () => {
+    if (notifPerm !== 'granted') {
+      await handleRequestBrowserNotif()
+      return
+    }
+    playGentleChime()
+    const ok = await sendLocalNotification(
+      '🔔 JC Life OS 本機通知測試',
+      '這是一則 S25+ PWA 原生系統通知與觸覺震動測試！',
+      'jc-life-os-local-test'
+    )
+    if (ok) {
+      showToast('已觸發本機系統通知＋震動', 'success')
+    } else {
+      showToast('此瀏覽器環境不支援原生通知，建議使用下方 ntfy 背景推播', 'warn')
+    }
+  }
+
+  const generatePrivateNtfyTopic = () => {
+    const rand = Array.from(crypto.getRandomValues(new Uint8Array(6)))
+      .map((b) => b.toString(36).padStart(2, '0'))
+      .join('')
+      .slice(0, 10)
+    setNtfyTopic(`jc-lifeos-${rand}`)
+  }
+
+  const handleSaveNotifySettings = (e: React.FormEvent) => {
+    e.preventDefault()
+    upsertSystemConfig({
+      key: 'ntfy_topic',
+      value: ntfyTopic.trim(),
+      description: 'ntfy.sh 私密推播頻道名稱（於 S25+ ntfy App 訂閱同一名稱）',
+    })
+    upsertSystemConfig({
+      key: 'notify_ntfy_enabled',
+      value: ntfyEnabled ? 'true' : 'false',
+      description: '是否啟用 ntfy 背景推播',
+    })
+    upsertSystemConfig({
+      key: 'notify_event_enabled',
+      value: eventNotifyOn ? 'true' : 'false',
+      description: '行程與固定課表開始前 15 分鐘提醒',
+    })
+    upsertSystemConfig({
+      key: 'notify_deadline_enabled',
+      value: deadlineNotifyOn ? 'true' : 'false',
+      description: '考試與專案截止日前一天 09:00 預警',
+    })
+    upsertSystemConfig({
+      key: 'notify_habit_enabled',
+      value: habitNotifyOn ? 'true' : 'false',
+      description: '晚間微習慣未打卡防斷鏈提醒',
+    })
+    upsertSystemConfig({
+      key: 'notify_habit_hour',
+      value: habitNotifyHour,
+      description: '晚間微習慣提醒小時（台灣時間）',
     })
   }
 
@@ -501,6 +612,185 @@ export function SystemModule() {
                   清空本機全部紀錄
                 </Button>
               </div>
+            </div>
+          </Card>
+
+          {/* S25+ Mobile Notifications & Smart Background Push (PWA + ntfy) */}
+          <Card>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="flex items-center gap-2 text-sm font-semibold">
+                  <Smartphone className="h-4 w-4 text-[var(--accent)]" />
+                  S25+ 手機通知與背景智慧提醒（PWA ＋ ntfy）
+                </h2>
+                <p className="mt-1 text-xs text-[var(--text-muted)]">
+                  雙層保障：開啟網頁時由 PWA 原生通知＋震動；關閉分頁後由 Apps Script 透過免費開源 ntfy 準時推播到 S25+ 通知列。
+                </p>
+              </div>
+              <Badge
+                tone={
+                  notifPerm === 'granted' || (ntfyEnabled && ntfyTopic)
+                    ? 'sage'
+                    : notifPerm === 'denied'
+                      ? 'rust'
+                      : 'amber'
+                }
+              >
+                {notifPerm === 'granted'
+                  ? 'PWA 通知已授權'
+                  : notifPerm === 'denied'
+                    ? '瀏覽器已封鎖'
+                    : '待開啟權限'}
+              </Badge>
+            </div>
+
+            {/* Layer 1: Browser / PWA Native Notification */}
+            <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                    <Bell className="h-3.5 w-3.5 text-[var(--accent)]" />
+                    第一層：PWA 本機原生通知（番茄鐘結束、開啟網頁時課前 15 分鐘）
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                    搭配 S25+ 觸覺震動回饋與柔和提示音，點擊通知直接切回 Life OS。
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {notifPerm !== 'granted' && (
+                    <Button size="sm" variant="primary" onClick={() => void handleRequestBrowserNotif()}>
+                      開啟手機通知權限
+                    </Button>
+                  )}
+                  <Button size="sm" onClick={() => void handleTestLocalNotif()}>
+                    測試本機通知＋震動
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            {/* Layer 2: Background Push via ntfy (Reliable even when browser is closed on One UI) */}
+            <form onSubmit={handleSaveNotifySettings} className="mt-4 space-y-3">
+              <div className="text-xs font-semibold text-[var(--text-primary)]">
+                第二層：關閉分頁也 100% 準時響的背景推播（推薦搭配免費 ntfy App）
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+                <div className="sm:col-span-6">
+                  <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                    ntfy 私密頻道名稱（請用隨機字串，切勿公開）
+                  </label>
+                  <div className="flex gap-1.5">
+                    <Input
+                      placeholder="例：jc-lifeos-8k92x7p1"
+                      value={ntfyTopic}
+                      onChange={(e) => setNtfyTopic(e.target.value)}
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={generatePrivateNtfyTopic}
+                      title="隨機產生難以猜測的私密頻道名稱"
+                      className="shrink-0"
+                    >
+                      <Shuffle className="h-3.5 w-3.5" /> 隨機
+                    </Button>
+                    {ntfyTopic && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(ntfyTopic)
+                          setCopiedTopic(true)
+                          window.setTimeout(() => setCopiedTopic(false), 1800)
+                        }}
+                        className="shrink-0"
+                        title="複製頻道名稱到 ntfy App"
+                      >
+                        {copiedTopic ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="sm:col-span-3">
+                  <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                    晚間微習慣提醒時間
+                  </label>
+                  <CustomSelect
+                    value={habitNotifyHour}
+                    onChange={setHabitNotifyHour}
+                    options={HABIT_REMINDER_HOURS}
+                  />
+                </div>
+
+                <div className="flex items-end sm:col-span-3">
+                  <label className="flex w-full cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-primary)]">
+                    <input
+                      type="checkbox"
+                      checked={ntfyEnabled}
+                      onChange={(e) => setNtfyEnabled(e.target.checked)}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span>啟用 ntfy 背景推播</span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-4 text-xs text-[var(--text-secondary)]">
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={eventNotifyOn}
+                    onChange={(e) => setEventNotifyOn(e.target.checked)}
+                    className="accent-[var(--accent)]"
+                  />
+                  <span>行程與課前 15 分鐘提醒</span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={deadlineNotifyOn}
+                    onChange={(e) => setDeadlineNotifyOn(e.target.checked)}
+                    className="accent-[var(--accent)]"
+                  />
+                  <span>考試／專案前一天 09:00 預警</span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={habitNotifyOn}
+                    onChange={(e) => setHabitNotifyOn(e.target.checked)}
+                    className="accent-[var(--accent)]"
+                  />
+                  <span>晚間未打卡微習慣防斷鏈提醒</span>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Button type="submit" variant="primary">
+                  儲存通知設定
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => void testPushNotification()}
+                  disabled={isSyncing || !syncConfig.appsScriptUrl || !syncConfig.passphrase}
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  發送測試背景推播到 S25+
+                </Button>
+              </div>
+            </form>
+
+            <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-xs leading-relaxed text-[var(--text-secondary)]">
+              <div className="font-semibold text-[var(--text-primary)]">
+                Samsung S25+ 3 步驟完成背景通知設定：
+              </div>
+              <ol className="mt-1 list-decimal space-y-0.5 pl-4">
+                <li>在 S25+ 的 Google Play 商店免費安裝開源 App <strong>ntfy</strong>（免註冊帳號、零廣告）。</li>
+                <li>按上方「隨機」產生私密頻道並「儲存通知設定」，再到 ntfy App 點「+」訂閱相同頻道名稱。</li>
+                <li>在 S25+ 系統設定 → 應用程式 → ntfy → 電池選「<strong>不受限制</strong>」（避免 One UI 深層休眠延遲通知），最後於 Apps Script 執行一次 <code>setupAllTriggers</code> 即大功告成！</li>
+              </ol>
             </div>
           </Card>
 

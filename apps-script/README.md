@@ -21,10 +21,12 @@
 4. **執行一鍵建表與定時排程**
    - 回到編輯器，在上方函式下拉選單依序選擇並點「**執行**」（首次執行請允許 Google 帳號授權）：
      1. `setupSheets`：自動建立 `00_Gemini_Zone` ～ `20_Habit_Logs` 全部工作表與欄位標題，並預填經濟日報、Yahoo 股市、CNBC、MarketWatch RSS 來源。
-     2. `setupHourlyRssTrigger`：建立每小時自動抓取中英文財經新聞 RSS，以及每 15 分鐘自動整理 `00_Gemini_Zone` 的排程。
-     3. `setupMorningBriefingTrigger`：建立每日早上 **07:30（台灣時間）** 自動寄送晨間簡報（Gmail / Telegram）的排程。
-     4. `fetchFinanceNewsRSS` / `sendMorningBriefing` *(選用)*：立刻測試抓取財經新聞或試寄一封晨間簡報。
-   - *(選用) 啟用 Telegram Bot 推播*：在「指令碼屬性」多新增 `TELEGRAM_BOT_TOKEN`（向 `@BotFather` 申請）與 `TELEGRAM_CHAT_ID`（向 `@userinfobot` 查詢），並在網站「覆盤與系統」開啟 Telegram 推播即可。
+     2. `setupAllTriggers`：**一鍵啟用全部自動化排程**（每小時財經 RSS、每 15 分鐘 Gemini 專區分發、每日 07:30 晨間簡報、以及每 15 分鐘 S25+ 智慧背景提醒）。
+     3. `fetchFinanceNewsRSS` / `sendMorningBriefing` *(選用)*：立刻測試抓取財經新聞或試寄一封晨間簡報。
+   - **Samsung S25+ 背景通知設定（使用免費開源 `ntfy` App）**：
+     1. 在 S25+ 的 Google Play 商店安裝免費的 **`ntfy`**（免帳號、無廣告）。
+     2. 在 JC Life OS 網站「覆盤與系統 → S25+ 手機通知與智慧提醒設定」按「隨機產生私密頻道」並儲存。
+     3. 在 `ntfy` App 點 `+` 訂閱同一組私密頻道名稱，並到 S25+ 系統設定將 `ntfy` 電池設為「不受限制」，即可享有 100% 準時的系統原生背景通知！
 
 5. **部署為 Web App 並綁定至網站**
    - 點選右上角「**部署 → 新增部署作業**」→ 類型選「**網頁應用程式**」：

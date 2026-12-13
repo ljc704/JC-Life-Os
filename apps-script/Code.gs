@@ -213,6 +213,31 @@ function setupMorningBriefingTrigger() {
   Logger.log('已建立每日 ' + hour + ':30（台灣時間）晨間簡報自動推播排程！');
 }
 
+/**
+ * 建立每 15 分鐘自動檢查「行程／課前提醒、到期預警、晚間微習慣未打卡」的智慧通知排程
+ */
+function setupNotificationTriggers() {
+  const triggers = ScriptApp.getProjectTriggers();
+  triggers.forEach((t) => {
+    if (t.getHandlerFunction() === 'checkUpcomingReminders') {
+      ScriptApp.deleteTrigger(t);
+    }
+  });
+
+  ScriptApp.newTrigger('checkUpcomingReminders').timeBased().everyMinutes(15).create();
+  Logger.log('已建立每 15 分鐘智慧背景提醒排程（支援 ntfy / Telegram）！');
+}
+
+/**
+ * 一鍵啟用全部背景排程（RSS 每小時 + Gemini 每 15 分 + 晨間簡報 07:30 + 智慧提醒每 15 分）
+ */
+function setupAllTriggers() {
+  setupHourlyRssTrigger();
+  setupMorningBriefingTrigger();
+  setupNotificationTriggers();
+  Logger.log('JC Life OS 全部自動化排程已啟用完成！');
+}
+
 /* ============================================================================
  * 2. 安全驗證（通關密語）
  * ========================================================================== */
@@ -276,6 +301,19 @@ function doGet(e) {
       return jsonOutput_({
         ok: report.ok,
         message: report.message,
+        syncedAt: formatNowTaipei_(),
+      });
+    }
+
+    if (action === 'test_push_notification') {
+      const res = sendPushNotification_(
+        '🔔 JC Life OS 手機推播測試成功',
+        '你的 Samsung S25+ 已連線背景推播！行程前提醒、死線預警與晚間微習慣防斷鏈都會準時送達。',
+        { tags: ['bell', 'white_check_mark'], priority: 4 }
+      );
+      return jsonOutput_({
+        ok: res.ok,
+        message: res.message,
         syncedAt: formatNowTaipei_(),
       });
     }
@@ -1050,4 +1088,204 @@ function sendMorningBriefing() {
   Logger.log(okMsg);
   return { ok: true, message: okMsg };
 }
+
+/* ============================================================================
+ * 8. S25+ 手機背景推播引擎（ntfy.sh UTF-8 JSON + Telegram）與智慧提醒排程
+ * ========================================================================== */
+
+/**
+ * 透過 ntfy.sh（免費開源 Android App，免帳號且支援繁中 UTF-8 與點擊直開網頁）及 Telegram 發送即時推播
+ */
+function sendPushNotification_(title, message, options) {
+  const opts = options || {};
+  const cfgMap = readConfigMap_();
+  const props = PropertiesService.getScriptProperties();
+
+  const sent = [];
+  const errors = [];
+
+  // 通道 1：ntfy.sh（最推薦給 Samsung S25+，使用 JSON API 確保繁體中文標題不亂碼）
+  const ntfyEnabled = cfgMap['notify_ntfy_enabled'] !== 'false';
+  const ntfyTopic = cfgMap['ntfy_topic'] || props.getProperty('NTFY_TOPIC') || '';
+  if (ntfyEnabled && ntfyTopic) {
+    try {
+      const res = UrlFetchApp.fetch('https://ntfy.sh', {
+        method: 'post',
+        contentType: 'application/json',
+        muteHttpExceptions: true,
+        payload: JSON.stringify({
+          topic: ntfyTopic.trim(),
+          title: String(title || 'JC Life OS 提醒'),
+          message: String(message || ''),
+          priority: opts.priority || 3,
+          tags: opts.tags || ['bell'],
+          click: 'https://ljc704.github.io/JC-Life-Os/',
+        }),
+      });
+      if (res.getResponseCode() >= 200 && res.getResponseCode() < 300) {
+        sent.push(`ntfy (${ntfyTopic})`);
+      } else {
+        errors.push(`ntfy 回應 HTTP ${res.getResponseCode()}`);
+      }
+    } catch (err) {
+      errors.push('ntfy 發送失敗：' + (err && err.message ? err.message : String(err)));
+    }
+  }
+
+  // 通道 2：Telegram Bot（若同時有設定也會發送）
+  const tgEnabled = cfgMap['briefing_tg_enabled'] === 'true';
+  const tgToken = props.getProperty('TELEGRAM_BOT_TOKEN');
+  const tgChatId = cfgMap['briefing_tg_chat_id'] || props.getProperty('TELEGRAM_CHAT_ID');
+  if (tgEnabled && tgToken && tgChatId) {
+    try {
+      const res = UrlFetchApp.fetch(`https://api.telegram.org/bot${tgToken}/sendMessage`, {
+        method: 'post',
+        contentType: 'application/json',
+        muteHttpExceptions: true,
+        payload: JSON.stringify({
+          chat_id: tgChatId,
+          text: `${title}\n${message}\n\n🔗 https://ljc704.github.io/JC-Life-Os/`,
+          disable_web_page_preview: true,
+        }),
+      });
+      if (res.getResponseCode() === 200) {
+        sent.push('Telegram');
+      }
+    } catch (err) {
+      errors.push('Telegram 發送失敗：' + (err && err.message ? err.message : String(err)));
+    }
+  }
+
+  if (sent.length === 0) {
+    return {
+      ok: false,
+      message:
+        errors.length > 0
+          ? errors.join('；')
+          : '尚未設定 ntfy 私密頻道名稱（或 Telegram Bot），請先於「覆盤與系統 → S25+ 手機通知設定」填入並儲存。',
+    };
+  }
+
+  return {
+    ok: true,
+    message: `已送出背景推播至：${sent.join('、')}`,
+  };
+}
+
+/**
+ * 每 15 分鐘自動執行：
+ * 1) 今日行程與固定課表開始前 15 分鐘提醒
+ * 2) 考試／專案截止日前一天早上 09:00 預警
+ * 3) 晚間微習慣防斷鏈提醒（預設 21:30）
+ */
+function checkUpcomingReminders() {
+  const cfgMap = readConfigMap_();
+  const props = PropertiesService.getScriptProperties();
+
+  const now = new Date();
+  const today = Utilities.formatDate(now, 'Asia/Taipei', 'yyyy-MM-dd');
+  const tomorrow = Utilities.formatDate(
+    new Date(now.getTime() + 86400000),
+    'Asia/Taipei',
+    'yyyy-MM-dd'
+  );
+  const hour = Number(Utilities.formatDate(now, 'Asia/Taipei', 'H'));
+  const minute = Number(Utilities.formatDate(now, 'Asia/Taipei', 'm'));
+  const nowMin = hour * 60 + minute;
+  const isoDay = Number(Utilities.formatDate(now, 'Asia/Taipei', 'u'));
+
+  // 讀取今日已提醒記錄（避免每 15 分鐘重複推播同一事件）
+  const sentPropKey = 'REMINDERS_SENT_' + today;
+  let sentList = [];
+  try {
+    sentList = JSON.parse(props.getProperty(sentPropKey) || '[]');
+  } catch (_) {
+    sentList = [];
+  }
+  const sentSet = new Set(sentList);
+  let dirty = false;
+
+  const markAndPush = (dedupId, title, body, opts) => {
+    if (sentSet.has(dedupId)) return;
+    const res = sendPushNotification_(title, body, opts);
+    if (res.ok) {
+      sentSet.add(dedupId);
+      dirty = true;
+    }
+  };
+
+  // 1. 行程與固定課表開始前提醒
+  if (cfgMap['notify_event_enabled'] !== 'false') {
+    const leadMin = Number(cfgMap['notify_lead_minutes']) || 15;
+    const events = readSheetAsObjects_('calendar')
+      .filter((c) => c.date === today && c.start_time)
+      .map((c) => ({ id: 'cal_' + c.id, title: c.title, start: c.start_time, sub: c.notes || c.category }));
+    const classes = readSheetAsObjects_('scheduleBase')
+      .filter((s) => Number(s.day_of_week) === isoDay && s.start_time)
+      .map((s) => ({ id: 'sb_' + s.id, title: s.course_name, start: s.start_time, sub: s.room || '固定課表' }));
+
+    events.concat(classes).forEach((ev) => {
+      const parts = String(ev.start).split(':').map(Number);
+      if (parts.length < 2 || isNaN(parts[0]) || isNaN(parts[1])) return;
+      const diff = parts[0] * 60 + parts[1] - nowMin;
+      if (diff > 0 && diff <= leadMin + 5) {
+        markAndPush(
+          ev.id,
+          `⏰ ${diff} 分鐘後開始：${ev.title}`,
+          `${ev.start} · ${ev.sub}`,
+          { tags: ['alarm_clock'], priority: 4 }
+        );
+      }
+    });
+  }
+
+  // 2. 考試與專案截止日前一天早上 09:00 預警
+  if (cfgMap['notify_deadline_enabled'] !== 'false' && hour === 9) {
+    const tomorrowExams = readSheetAsObjects_('calendar').filter(
+      (c) => c.date === tomorrow && c.category === '考試'
+    );
+    const tomorrowProjects = readSheetAsObjects_('projects').filter(
+      (p) => p.end_date === tomorrow && p.status !== 'done'
+    );
+    const alerts = tomorrowExams
+      .map((e) => `考試：${e.title}（${e.start_time}）`)
+      .concat(tomorrowProjects.map((p) => `專案截止：${p.title}（進度 ${p.progress}%）`));
+
+    if (alerts.length > 0) {
+      markAndPush(
+        'deadline_' + tomorrow,
+        `⚠️ 明天有 ${alerts.length} 項重要死線`,
+        alerts.join('\n'),
+        { tags: ['warning'], priority: 4 }
+      );
+    }
+  }
+
+  // 3. 晚間微習慣防斷鏈提醒（預設 21:30）
+  const habitHour = Number(cfgMap['notify_habit_hour']) || 21;
+  if (cfgMap['notify_habit_enabled'] !== 'false' && hour === habitHour && minute >= 20) {
+    const activeHabits = readSheetAsObjects_('habits').filter((h) => h.active);
+    if (activeHabits.length > 0) {
+      const doneIds = new Set(
+        readSheetAsObjects_('habitLogs')
+          .filter((l) => l.date === today && l.done)
+          .map((l) => l.habit_id)
+      );
+      const remaining = activeHabits.filter((h) => !doneIds.has(h.id));
+      if (remaining.length > 0) {
+        markAndPush(
+          'habit_evening_' + today,
+          `🔥 今晚還有 ${remaining.length} 項微習慣還沒打卡！`,
+          '別讓連續天數斷掉：' + remaining.map((h) => h.title).join('、'),
+          { tags: ['fire'], priority: 3 }
+        );
+      }
+    }
+  }
+
+  if (dirty) {
+    props.setProperty(sentPropKey, JSON.stringify(Array.from(sentSet)));
+  }
+}
+
 

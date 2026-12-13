@@ -6,7 +6,9 @@ import {
   pushAllDataToAppsScript,
   pushSheetsBatchToAppsScript,
 } from '../lib/api'
-import { getTodayISO, makeId } from '../lib/utils'
+import { hapticSuccess } from '../lib/haptics'
+import { getNotificationPermission, sendLocalNotification } from '../lib/notifications'
+import { getTodayISO, getTodayWeekday, makeId } from '../lib/utils'
 import type {
   BookItem,
   CalendarEvent,
@@ -163,10 +165,11 @@ interface LifeOSContextValue {
   toggleSportsLifeDone: (id: string) => void
   resetPackingList: (bucket: 'out' | 'home') => void
 
-  // System Config & Morning Briefing
+  // System Config, Morning Briefing & Push Notifications
   upsertSystemConfig: (row: SystemConfigRow) => void
   deleteSystemConfig: (key: string) => void
   sendMorningBriefingNow: () => Promise<void>
+  testPushNotification: () => Promise<void>
 
   // Daily Habits & Heatmap
   addHabit: (title: string, category?: string) => void
@@ -1426,6 +1429,85 @@ export function LifeOSProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  const testPushNotification = async () => {
+    const cfg = syncConfigRef.current
+    if (!isRemoteConfigured(cfg)) {
+      showToast('請先綁定 Apps Script 網址與通關密語', 'warn')
+      return
+    }
+    if (dirtySheetsRef.current.size > 0) {
+      await flushDirtySheets()
+    }
+    setIsSyncing(true)
+    try {
+      const res = await fetchFromAppsScript(cfg, 'test_push_notification')
+      if (res.ok) {
+        showToast(res.message || '測試背景推播已送出，請查看 S25+ 通知列！', 'success')
+      } else {
+        showToast(res.message, 'warn')
+      }
+    } finally {
+      setIsSyncing(false)
+    }
+  }
+
+  // Foreground PWA 15-minute upcoming event/class reminder checker
+  useEffect(() => {
+    const checkLocalReminders = () => {
+      if (getNotificationPermission() !== 'granted') return
+      const now = new Date()
+      const todayISO = getTodayISO()
+      const weekday = getTodayWeekday()
+      const nowMin = now.getHours() * 60 + now.getMinutes()
+      const notifiedKey = `jc_life_os_notified_${todayISO}`
+      let notifiedIds: string[] = []
+      try {
+        notifiedIds = JSON.parse(localStorage.getItem(notifiedKey) || '[]') as string[]
+      } catch {
+        notifiedIds = []
+      }
+      const seen = new Set(notifiedIds)
+      let changed = false
+
+      const items = [
+        ...dataRef.current.calendar
+          .filter((c) => c.date === todayISO && c.start_time)
+          .map((c) => ({ id: c.id, title: c.title, start: c.start_time, sub: c.notes || c.category })),
+        ...dataRef.current.scheduleBase
+          .filter((s) => s.day_of_week === weekday && s.start_time)
+          .map((s) => ({ id: `sb_${s.id}`, title: s.course_name, start: s.start_time, sub: s.room || '固定課表' })),
+      ]
+
+      items.forEach((ev) => {
+        if (seen.has(ev.id)) return
+        const [hh, mm] = ev.start.split(':').map(Number)
+        if (isNaN(hh) || isNaN(mm)) return
+        const diff = hh * 60 + mm - nowMin
+        if (diff > 0 && diff <= 15) {
+          seen.add(ev.id)
+          changed = true
+          void sendLocalNotification(
+            `⏰ ${diff} 分鐘後開始：${ev.title}`,
+            `${ev.start} · ${ev.sub}`,
+            `ev_${ev.id}_${todayISO}`
+          )
+        }
+      })
+
+      if (changed) {
+        try {
+          localStorage.setItem(notifiedKey, JSON.stringify(Array.from(seen)))
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    checkLocalReminders()
+    const id = window.setInterval(checkLocalReminders, 60_000)
+    return () => window.clearInterval(id)
+  }, [])
+
   // Daily Habits & Heatmap (19_Habits & 20_Habit_Logs)
   const addHabit = (title: string, category = '日常') => {
     const clean = title.trim()
@@ -1464,6 +1546,7 @@ export function LifeOSProvider({ children }: { children: React.ReactNode }) {
   }
 
   const toggleHabitLog = (habitId: string, dateISO = getTodayISO()) => {
+    hapticSuccess()
     commitAndSync(
       (prev) => {
         const existing = prev.habitLogs.find(
@@ -1590,6 +1673,7 @@ export function LifeOSProvider({ children }: { children: React.ReactNode }) {
       upsertSystemConfig,
       deleteSystemConfig,
       sendMorningBriefingNow,
+      testPushNotification,
       addHabit,
       updateHabit,
       deleteHabit,

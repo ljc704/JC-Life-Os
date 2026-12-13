@@ -11,6 +11,8 @@ import {
   VolumeX,
 } from 'lucide-react'
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { hapticTap } from '../../lib/haptics'
+import { playGentleChime, sendLocalNotification } from '../../lib/notifications'
 import { cn } from '../../lib/utils'
 
 type SourceMode = 'synth' | 'youtube'
@@ -453,6 +455,12 @@ export function LoFiProvider({ children }: { children: React.ReactNode }) {
     if (timerSec <= 0) {
       setIsPlaying(false)
       setTimerSec(null)
+      playGentleChime()
+      void sendLocalNotification(
+        '🍅 JC Life OS · 專注 25 分鐘完成！',
+        '做得好！起來喝口水、看遠方伸展 5 分鐘吧。',
+        'jc-life-os-pomodoro'
+      )
       return
     }
     const id = window.setInterval(() => {
@@ -461,8 +469,12 @@ export function LoFiProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearInterval(id)
   }, [timerSec])
 
-  const togglePlay = () => setIsPlaying((p) => !p)
+  const togglePlay = () => {
+    hapticTap()
+    setIsPlaying((p) => !p)
+  }
   const togglePomodoro = () => {
+    hapticTap()
     if (timerSec !== null) {
       setTimerSec(null)
     } else {

@@ -1,20 +1,40 @@
 import {
+  Bell,
+  CalendarPlus,
+  CheckSquare,
+  Download,
   Grid2x2,
   Lock,
   Moon,
+  Plus,
   RefreshCw,
   ShieldCheck,
   Sun,
   X,
 } from 'lucide-react'
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { MOBILE_PRIMARY_IDS, NAV_ITEMS, type NavItem } from '../../config/navigation'
 import { useLifeOS } from '../../context/LifeOSContext'
-import { cn } from '../../lib/utils'
-import type { ModuleId } from '../../types/lifeos'
+import { hapticTap } from '../../lib/haptics'
+import { getNotificationPermission } from '../../lib/notifications'
+import { cn, getTodayISO } from '../../lib/utils'
+import type { ModuleId, TaskStatus } from '../../types/lifeos'
+import { Button, CustomSelect, Input } from '../ui/Primitives'
 import { LoFiPlayer } from './LoFiPlayer'
 
 const GROUPS: NavItem['group'][] = ['核心日常', '學習與成長', '財經與量化', '生活與系統']
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
+}
+
+const QUICK_TASK_STATUS = [
+  { value: 'inbox', label: '收件匣' },
+  { value: 'q1', label: 'Q1 緊急重要' },
+  { value: 'q2', label: 'Q2 重要不急' },
+  { value: 'two_min', label: '兩分鐘快辦' },
+]
 
 export function AppShell({
   onLock,
@@ -35,10 +55,61 @@ export function AppShell({
     syncError,
     pendingSheetCount,
     syncNow,
+    addTask,
+    addCalendarEvent,
     toast,
   } = useLifeOS()
 
   const [drawerOpen, setDrawerOpen] = useState(false)
+
+  // S25+ Mobile One-Handed Quick-Capture Sheet
+  const [quickOpen, setQuickOpen] = useState(false)
+  const [quickMode, setQuickMode] = useState<'task' | 'event'>('task')
+  const [qtTitle, setQtTitle] = useState('')
+  const [qtStatus, setQtStatus] = useState<TaskStatus>('inbox')
+  const [qeTitle, setQeTitle] = useState('')
+  const [qeStart, setQeStart] = useState('09:00')
+  const [qeEnd, setQeEnd] = useState('10:00')
+
+  // Chrome Android PWA Install Banner
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null)
+  const [installDismissed, setInstallDismissed] = useState(() => {
+    try {
+      return localStorage.getItem('jc_life_os_install_dismissed') === '1'
+    } catch {
+      return false
+    }
+  })
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      e.preventDefault()
+      setInstallPrompt(e as BeforeInstallPromptEvent)
+    }
+    window.addEventListener('beforeinstallprompt', handler)
+    return () => window.removeEventListener('beforeinstallprompt', handler)
+  }, [])
+
+  const handleInstallPwa = async () => {
+    if (!installPrompt) return
+    hapticTap()
+    await installPrompt.prompt()
+    const choice = await installPrompt.userChoice
+    if (choice.outcome === 'accepted') {
+      setInstallPrompt(null)
+    }
+  }
+
+  const dismissInstallBanner = () => {
+    setInstallDismissed(true)
+    try {
+      localStorage.setItem('jc_life_os_install_dismissed', '1')
+    } catch {
+      // ignore
+    }
+  }
+
+  const notifGranted = getNotificationPermission() === 'granted'
 
   const badges = useMemo<Partial<Record<ModuleId, number>>>(() => {
     const openTasks = data.tasks.filter((t) => t.status !== 'done').length
@@ -57,9 +128,33 @@ export function AppShell({
   const isConnected = Boolean(syncConfig.appsScriptUrl && syncConfig.passphrase)
 
   const handleSelectModule = (id: ModuleId) => {
+    hapticTap()
     setActiveModule(id)
     setDrawerOpen(false)
     window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  const handleQuickSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (quickMode === 'task') {
+      if (!qtTitle.trim()) return
+      addTask(qtTitle.trim(), qtStatus)
+      setQtTitle('')
+    } else {
+      if (!qeTitle.trim()) return
+      addCalendarEvent({
+        title: qeTitle.trim(),
+        date: getTodayISO(),
+        start_time: qeStart,
+        end_time: qeEnd,
+        category: '一般',
+        is_recurring: false,
+        notes: '',
+      })
+      setQeTitle('')
+    }
+    hapticTap()
+    setQuickOpen(false)
   }
 
   return (
@@ -210,31 +305,48 @@ export function AppShell({
         </div>
       </aside>
 
-      {/* Mobile Top Bar */}
-      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/92 px-4 py-2.5 backdrop-blur-md lg:hidden">
+      {/* Mobile Top Bar (S25+ Safe Area Punch-hole Aware) */}
+      <header className="pt-safe sticky top-0 z-20 flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/92 px-4 pb-2.5 backdrop-blur-md lg:hidden">
         <div className="flex items-center gap-2">
           <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] font-serif-editorial text-xs font-bold text-[var(--accent)]">
             JC
           </div>
-          <span className="text-sm font-semibold text-[var(--text-primary)]">
-            {activeNav.label}
-          </span>
+          <div>
+            <span className="block text-sm font-semibold leading-tight text-[var(--text-primary)]">
+              {activeNav.label}
+            </span>
+            <span className="block text-[10px] leading-tight text-[var(--text-muted)]">
+              {syncState === 'syncing'
+                ? '自動同步中…'
+                : syncState === 'idle'
+                  ? `已同步 ${syncConfig.lastSyncedAt || ''}`
+                  : syncState === 'error'
+                    ? '同步異常'
+                    : 'S25+ PWA'}
+            </span>
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            id="btn-sync-mobile"
-            onClick={() => void syncNow()}
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
-            aria-label="同步資料"
+            id="btn-notif-mobile"
+            onClick={() => handleSelectModule('system')}
+            className="relative flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+            aria-label="手機通知設定"
           >
-            <RefreshCw className={cn('h-3.5 w-3.5', isSyncing && 'animate-spin')} />
+            <Bell className="h-3.5 w-3.5" />
+            {notifGranted && (
+              <span className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-[var(--sage)]" />
+            )}
           </button>
           <button
             type="button"
             id="btn-theme-toggle-mobile"
-            onClick={toggleThemeMode}
+            onClick={() => {
+              hapticTap()
+              toggleThemeMode()
+            }}
             className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
             aria-label="切換深淺色主題"
           >
@@ -243,7 +355,10 @@ export function AppShell({
           <button
             type="button"
             id="btn-lock-mobile"
-            onClick={onLock}
+            onClick={() => {
+              hapticTap()
+              onLock()
+            }}
             className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
             aria-label="鎖定網站"
           >
@@ -252,12 +367,51 @@ export function AppShell({
         </div>
       </header>
 
+      {/* Chrome Android S25+ One-Tap Install Banner */}
+      {installPrompt && !installDismissed && (
+        <div className="mx-4 mt-3 flex items-center justify-between gap-2 rounded-2xl border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-3.5 py-2.5 text-xs lg:hidden">
+          <div className="min-w-0">
+            <div className="font-semibold text-[var(--text-primary)]">安裝到 S25+ 主畫面</div>
+            <div className="text-[11px] text-[var(--text-secondary)]">
+              全螢幕原生手感＋離線秒開＋系統通知
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button size="sm" variant="primary" onClick={() => void handleInstallPwa()}>
+              <Download className="h-3 w-3" /> 安裝
+            </Button>
+            <button
+              type="button"
+              onClick={dismissInstallBanner}
+              className="cursor-pointer rounded-lg p-1 text-[var(--text-muted)]"
+              aria-label="略過安裝提示"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Main Content Area */}
-      <main className="min-h-dvh pb-36 lg:pl-[264px] lg:pb-12">
+      <main className="min-h-dvh pb-40 lg:pl-[264px] lg:pb-12">
         <div className="mx-auto max-w-6xl px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
           {children}
         </div>
       </main>
+
+      {/* S25+ One-Handed Quick-Capture Floating Action Button (Mobile Only) */}
+      <button
+        type="button"
+        id="btn-mobile-quick-fab"
+        onClick={() => {
+          hapticTap()
+          setQuickOpen(true)
+        }}
+        className="fixed right-4 bottom-[122px] z-25 flex h-12 w-12 cursor-pointer items-center justify-center rounded-2xl bg-[var(--accent)] text-[var(--accent-fg)] shadow-lg transition-transform active:scale-95 lg:hidden"
+        aria-label="單手快速記一筆"
+      >
+        <Plus className="h-5 w-5" />
+      </button>
 
       {/* Mobile Bottom Dock: Compact Lo-Fi Strip + 4+1 Primary Navigation */}
       <nav
@@ -301,7 +455,10 @@ export function AppShell({
           <button
             id="nav-mobile-all"
             type="button"
-            onClick={() => setDrawerOpen((o) => !o)}
+            onClick={() => {
+              hapticTap()
+              setDrawerOpen((o) => !o)
+            }}
             className={cn(
               'flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[11px] font-medium transition-colors',
               drawerOpen || !MOBILE_PRIMARY_IDS.includes(activeModule)
@@ -314,6 +471,91 @@ export function AppShell({
           </button>
         </div>
       </nav>
+
+      {/* Mobile One-Handed Quick-Capture Bottom Sheet */}
+      {quickOpen && (
+        <div className="fixed inset-0 z-45 flex items-end bg-black/40 backdrop-blur-[2px] lg:hidden">
+          <div
+            className="absolute inset-0"
+            onClick={() => setQuickOpen(false)}
+            aria-hidden="true"
+          />
+          <div className="pb-safe relative z-10 w-full rounded-t-3xl border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 pt-4 pb-6 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="flex gap-1.5 rounded-xl bg-[var(--bg-surface-2)] p-1">
+                <button
+                  type="button"
+                  onClick={() => setQuickMode('task')}
+                  className={cn(
+                    'flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium',
+                    quickMode === 'task'
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-2xs'
+                      : 'text-[var(--text-secondary)]'
+                  )}
+                >
+                  <CheckSquare className="h-3.5 w-3.5" /> 快速記待辦
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuickMode('event')}
+                  className={cn(
+                    'flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium',
+                    quickMode === 'event'
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-2xs'
+                      : 'text-[var(--text-secondary)]'
+                  )}
+                >
+                  <CalendarPlus className="h-3.5 w-3.5" /> 今日新行程
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickOpen(false)}
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-[var(--bg-surface-2)] text-[var(--text-secondary)]"
+                aria-label="關閉快速輸入"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleQuickSubmit} className="space-y-3">
+              {quickMode === 'task' ? (
+                <>
+                  <Input
+                    autoFocus
+                    placeholder="輸入待辦事項…"
+                    value={qtTitle}
+                    onChange={(e) => setQtTitle(e.target.value)}
+                    required
+                  />
+                  <CustomSelect
+                    value={qtStatus}
+                    onChange={(v) => setQtStatus(v as TaskStatus)}
+                    options={QUICK_TASK_STATUS}
+                  />
+                </>
+              ) : (
+                <>
+                  <Input
+                    autoFocus
+                    placeholder="輸入今天的新行程…"
+                    value={qeTitle}
+                    onChange={(e) => setQeTitle(e.target.value)}
+                    required
+                  />
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <Input type="time" value={qeStart} onChange={(e) => setQeStart(e.target.value)} />
+                    <Input type="time" value={qeEnd} onChange={(e) => setQeEnd(e.target.value)} />
+                  </div>
+                </>
+              )}
+              <Button type="submit" variant="primary" className="w-full py-2.5">
+                {quickMode === 'task' ? '加入待辦並自動同步' : '加入今日日曆並同步'}
+              </Button>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Mobile "全部分類" Drawer Sheet */}
       {drawerOpen && (

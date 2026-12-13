@@ -206,7 +206,17 @@
   background: var(--text-muted);
 }
 
-/* Safe area bottom padding for mobile PWA */
+/* Safe area padding for Samsung S25+ punch-hole status bar & One UI gesture bar */
+.pt-safe {
+  padding-top: max(0.625rem, env(safe-area-inset-top));
+}
+
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
