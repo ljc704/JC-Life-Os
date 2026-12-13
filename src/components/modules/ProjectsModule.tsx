@@ -1,7 +1,20 @@
-import { CheckSquare, Pencil, Plus, Square, Trash2, Wand2 } from 'lucide-react'
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  TouchSensor,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core'
+import { CSS } from '@dnd-kit/utilities'
+import { CheckSquare, GripVertical, Pencil, Plus, Square, Trash2, Wand2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useLifeOS } from '../../context/LifeOSContext'
-import { addDaysISO, diffDays, getTodayISO } from '../../lib/utils'
+import { addDaysISO, cn, diffDays, getTodayISO } from '../../lib/utils'
 import type { ProjectItem, ProjectStatus } from '../../types/lifeos'
 import {
   Badge,
@@ -39,6 +52,131 @@ const SUBTASK_TEMPLATES = [
   },
 ]
 
+function DraggableProjectCard({
+  project,
+  today,
+  onEdit,
+  onDelete,
+  onMoveStatus,
+}: {
+  project: ProjectItem
+  today: string
+  onEdit: () => void
+  onDelete: () => void
+  onMoveStatus: (st: ProjectStatus) => void
+}) {
+  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
+    id: project.id,
+    data: { project },
+  })
+  const style = transform ? { transform: CSS.Translate.toString(transform) } : undefined
+  const daysLeft = diffDays(today, project.end_date)
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={cn('paper-card rounded-2xl p-3.5 transition-opacity', isDragging && 'opacity-35')}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            {...listeners}
+            {...attributes}
+            className="cursor-grab touch-none text-[var(--text-muted)] hover:text-[var(--accent)] active:cursor-grabbing"
+            aria-label={`拖曳專案：${project.title}`}
+            title="拖曳卡片切換看板欄位"
+          >
+            <GripVertical className="h-4 w-4" />
+          </button>
+          <Badge tone="neutral">{project.category}</Badge>
+        </div>
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={onEdit}
+            className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--accent)]"
+            aria-label="編輯專案"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onDelete}
+            className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--rust)]"
+            aria-label="刪除專案"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <h3 className="mt-2 text-sm font-semibold">{project.title}</h3>
+      <div className="font-mono-num mt-1 text-[11px] text-[var(--text-muted)]">
+        {project.status === 'done'
+          ? '已完成'
+          : daysLeft >= 0
+            ? `剩 ${daysLeft} 天（${project.end_date}）`
+            : `逾期 ${Math.abs(daysLeft)} 天`}
+      </div>
+
+      <div className="mt-2.5 space-y-1">
+        <div className="font-mono-num flex justify-between text-[11px] text-[var(--text-muted)]">
+          <span>進度</span>
+          <span>{project.progress}%</span>
+        </div>
+        <ProgressBar value={project.progress} tone={project.status === 'done' ? 'sage' : 'accent'} />
+      </div>
+
+      <div className="mt-3 flex flex-wrap gap-1 border-t border-[var(--border-subtle)] pt-2">
+        {COLUMNS.filter((c) => c.id !== project.status).map((target) => (
+          <button
+            key={target.id}
+            type="button"
+            onClick={() => onMoveStatus(target.id)}
+            className="cursor-pointer rounded-md bg-[var(--bg-surface-2)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
+          >
+            → {target.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function DroppableKanbanColumn({
+  id,
+  label,
+  tone,
+  count,
+  children,
+}: {
+  id: string
+  label: string
+  tone: 'neutral' | 'accent' | 'amber' | 'sage'
+  count: number
+  children: React.ReactNode
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id })
+
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(
+        'rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/55 p-3 transition-all',
+        isOver && 'border-[var(--accent)] ring-2 ring-[var(--accent)]/60 bg-[var(--accent-soft)]/35'
+      )}
+    >
+      <div className="mb-3 flex items-center justify-between px-1">
+        <span className="text-sm font-semibold">{label}</span>
+        <Badge tone={tone}>{count}</Badge>
+      </div>
+      {children}
+    </div>
+  )
+}
+
 export function ProjectsModule() {
   const {
     data,
@@ -58,15 +196,19 @@ export function ProjectsModule() {
   const [newSubtask, setNewSubtask] = useState('')
   const [editingSubId, setEditingSubId] = useState<string | null>(null)
   const [editingSubText, setEditingSubText] = useState('')
+  const [draggingProject, setDraggingProject] = useState<ProjectItem | null>(null)
 
-  // New project form
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 6 } })
+  )
+
   const today = getTodayISO()
   const [pTitle, setPTitle] = useState('')
   const [pCategory, setPCategory] = useState('')
   const [pStart, setPStart] = useState(today)
   const [pEnd, setPEnd] = useState(addDaysISO(today, 21))
 
-  // Edit Project Modal
   const [editingProject, setEditingProject] = useState<ProjectItem | null>(null)
   const [epTitle, setEpTitle] = useState('')
   const [epCat, setEpCat] = useState('')
@@ -111,6 +253,24 @@ export function ProjectsModule() {
     setEditingProject(null)
   }
 
+  const handleDragStart = (event: DragStartEvent) => {
+    const found = data.projects.find((p) => p.id === event.active.id)
+    setDraggingProject(found ?? null)
+  }
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    setDraggingProject(null)
+    const { active, over } = event
+    if (!over) return
+    const targetStatus = String(over.id) as ProjectStatus
+    if (['todo', 'doing', 'waiting', 'done'].includes(targetStatus)) {
+      const proj = data.projects.find((p) => p.id === active.id)
+      if (proj && proj.status !== targetStatus) {
+        updateProjectStatus(proj.id, targetStatus)
+      }
+    }
+  }
+
   const ganttRange = useMemo(() => {
     const valid = data.projects.filter((p) => p.start_date && p.end_date)
     if (valid.length === 0) return { min: today, totalDays: 30 }
@@ -127,7 +287,7 @@ export function ProjectsModule() {
     <div>
       <PageHeader
         title="專案與目標"
-        subtitle="Kanban 狀態看板、多專案重疊期甘特圖與子任務標準模板庫"
+        subtitle="支援拖曳卡片切換狀態的 Kanban 看板、多專案重疊期甘特圖與子任務標準模板庫"
       />
 
       <Card className="mb-5">
@@ -157,90 +317,63 @@ export function ProjectsModule() {
         active={tab}
         onChange={setTab}
         tabs={[
-          { id: 'kanban', label: '專案看板', count: data.projects.length },
+          { id: 'kanban', label: '專案看板（可拖曳）', count: data.projects.length },
           { id: 'gantt', label: '甘特圖時間軸' },
           { id: 'subtasks', label: '子任務與模板庫', count: data.subtasks.length },
         ]}
       />
 
       {tab === 'kanban' && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-          {COLUMNS.map((col) => {
-            const items = data.projects.filter((p) => p.status === col.id)
-            return (
-              <div
-                key={col.id}
-                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)]/55 p-3"
-              >
-                <div className="mb-3 flex items-center justify-between px-1">
-                  <span className="text-sm font-semibold">{col.label}</span>
-                  <Badge tone={col.tone}>{items.length}</Badge>
+        <DndContext
+          sensors={sensors}
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
+          onDragCancel={() => setDraggingProject(null)}
+        >
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+            {COLUMNS.map((col) => {
+              const items = data.projects.filter((p) => p.status === col.id)
+              return (
+                <DroppableKanbanColumn
+                  key={col.id}
+                  id={col.id}
+                  label={col.label}
+                  tone={col.tone}
+                  count={items.length}
+                >
+                  <div className="space-y-2.5">
+                    {items.length === 0 ? (
+                      <EmptyState text="拖曳專案卡片到此欄" />
+                    ) : (
+                      items.map((p) => (
+                        <DraggableProjectCard
+                          key={p.id}
+                          project={p}
+                          today={today}
+                          onEdit={() => openEditProject(p)}
+                          onDelete={() => deleteProject(p.id)}
+                          onMoveStatus={(st) => updateProjectStatus(p.id, st)}
+                        />
+                      ))
+                    )}
+                  </div>
+                </DroppableKanbanColumn>
+              )
+            })}
+          </div>
+
+          <DragOverlay>
+            {draggingProject ? (
+              <div className="paper-card w-60 rounded-2xl border-[var(--accent)] p-3.5 shadow-xl">
+                <div className="flex items-center gap-1.5">
+                  <GripVertical className="h-4 w-4 text-[var(--accent)]" />
+                  <Badge tone="neutral">{draggingProject.category}</Badge>
                 </div>
-                <div className="space-y-2.5">
-                  {items.length === 0 ? (
-                    <EmptyState text="無專案" />
-                  ) : (
-                    items.map((p) => {
-                      const daysLeft = diffDays(today, p.end_date)
-                      return (
-                        <Card key={p.id} className="p-3.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <Badge tone="neutral">{p.category}</Badge>
-                            <div className="flex items-center gap-0.5">
-                              <button
-                                type="button"
-                                onClick={() => openEditProject(p)}
-                                className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--accent)]"
-                                aria-label="編輯專案"
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => deleteProject(p.id)}
-                                className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--rust)]"
-                                aria-label="刪除專案"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                          <h3 className="mt-2 text-sm font-semibold">{p.title}</h3>
-                          <div className="font-mono-num mt-1 text-[11px] text-[var(--text-muted)]">
-                            {p.status === 'done'
-                              ? '已完成'
-                              : daysLeft >= 0
-                                ? `剩 ${daysLeft} 天（${p.end_date}）`
-                                : `逾期 ${Math.abs(daysLeft)} 天`}
-                          </div>
-                          <div className="mt-2.5 space-y-1">
-                            <div className="font-mono-num flex justify-between text-[11px] text-[var(--text-muted)]">
-                              <span>進度</span>
-                              <span>{p.progress}%</span>
-                            </div>
-                            <ProgressBar value={p.progress} tone={p.status === 'done' ? 'sage' : 'accent'} />
-                          </div>
-                          <div className="mt-3 flex flex-wrap gap-1 border-t border-[var(--border-subtle)] pt-2">
-                            {COLUMNS.filter((c) => c.id !== p.status).map((target) => (
-                              <button
-                                key={target.id}
-                                type="button"
-                                onClick={() => updateProjectStatus(p.id, target.id)}
-                                className="cursor-pointer rounded-md bg-[var(--bg-surface-2)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
-                              >
-                                → {target.label}
-                              </button>
-                            ))}
-                          </div>
-                        </Card>
-                      )
-                    })
-                  )}
-                </div>
+                <div className="mt-1.5 text-sm font-semibold">{draggingProject.title}</div>
               </div>
-            )
-          })}
-        </div>
+            ) : null}
+          </DragOverlay>
+        </DndContext>
       )}
 
       {tab === 'gantt' && (

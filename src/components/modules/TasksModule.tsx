@@ -1,7 +1,20 @@
-import { AlertCircle, CheckCircle2, Circle, Pencil, Plus, Trash2 } from 'lucide-react'
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  TouchSensor,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core'
+import { CSS } from '@dnd-kit/utilities'
+import { AlertCircle, CheckCircle2, Circle, GripVertical, Inbox, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useLifeOS } from '../../context/LifeOSContext'
-import { getTodayISO, isOverdue } from '../../lib/utils'
+import { cn, getTodayISO, isOverdue } from '../../lib/utils'
 import type { TaskItem, TaskStatus } from '../../types/lifeos'
 import {
   Badge,
@@ -40,6 +53,132 @@ const QUADRANT_META: {
   { id: 'q4', title: 'Q4 不緊急也不重要', subtitle: '有空再看或刪除', tone: 'neutral' },
 ]
 
+function DraggableTaskCard({
+  task,
+  today,
+  onComplete,
+  onEdit,
+  onDelete,
+  compact = false,
+}: {
+  task: TaskItem
+  today: string
+  onComplete: () => void
+  onEdit: () => void
+  onDelete: () => void
+  compact?: boolean
+}) {
+  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
+    id: task.id,
+    data: { task },
+  })
+  const overdue = isOverdue(task.due_date, today)
+  const style = transform ? { transform: CSS.Translate.toString(transform) } : undefined
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={cn(
+        'rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/80 transition-colors hover:border-[var(--border-strong)]',
+        compact ? 'px-2.5 py-2' : 'p-3',
+        isDragging && 'opacity-35'
+      )}
+    >
+      <div className="flex items-start gap-2">
+        <button
+          type="button"
+          {...listeners}
+          {...attributes}
+          className="mt-0.5 cursor-grab touch-none text-[var(--text-muted)] hover:text-[var(--accent)] active:cursor-grabbing"
+          aria-label={`拖曳任務：${task.title}`}
+          title="拖曳移動到其他象限"
+        >
+          <GripVertical className="h-4 w-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onComplete}
+          className="mt-0.5 cursor-pointer text-[var(--text-muted)] hover:text-[var(--sage)]"
+          aria-label={`完成任務：${task.title}`}
+        >
+          <Circle className="h-4 w-4" />
+        </button>
+
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium text-[var(--text-primary)]">{task.title}</div>
+          {(overdue || task.due_date || task.target) && (
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+              {overdue && <Badge tone="rust">逾期自動順延</Badge>}
+              {task.due_date && (
+                <span className="font-mono-num text-[var(--text-muted)]">{task.due_date}</span>
+              )}
+              {task.target && <Badge tone="neutral">{task.target}</Badge>}
+            </div>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={onEdit}
+            className="cursor-pointer rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--accent)]"
+            aria-label="編輯任務"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onDelete}
+            className="cursor-pointer rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--rust)]"
+            aria-label="刪除任務"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function DroppableQuadrant({
+  id,
+  title,
+  subtitle,
+  tone,
+  count,
+  children,
+}: {
+  id: string
+  title: string
+  subtitle: string
+  tone: 'rust' | 'sage' | 'amber' | 'neutral'
+  count: number
+  children: React.ReactNode
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id })
+
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(
+        'paper-card rounded-2xl p-4 transition-all sm:p-5',
+        isOver && 'ring-2 ring-[var(--accent)] bg-[var(--accent-soft)]/35'
+      )}
+    >
+      <div className="mb-3 flex items-center justify-between">
+        <div>
+          <h2 className="text-sm font-semibold">{title}</h2>
+          <p className="text-xs text-[var(--text-muted)]">{subtitle}</p>
+        </div>
+        <Badge tone={tone}>{count}</Badge>
+      </div>
+      {children}
+    </div>
+  )
+}
+
 export function TasksModule() {
   const { data, addTask, updateTask, updateTaskStatus, deleteTask } = useLifeOS()
   const [tab, setTab] = useState<TaskTab>('matrix')
@@ -48,12 +187,19 @@ export function TasksModule() {
   const [newDue, setNewDue] = useState('')
   const [newTarget, setNewTarget] = useState('')
 
+  const [draggingTask, setDraggingTask] = useState<TaskItem | null>(null)
+
   // Edit modal
   const [editing, setEditing] = useState<TaskItem | null>(null)
   const [edTitle, setEdTitle] = useState('')
   const [edStatus, setEdStatus] = useState<TaskStatus>('q1')
   const [edDue, setEdDue] = useState('')
   const [edTarget, setEdTarget] = useState('')
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 6 } })
+  )
 
   const today = getTodayISO()
 
@@ -91,7 +237,25 @@ export function TasksModule() {
     setEditing(null)
   }
 
-  const renderTaskRow = (t: TaskItem, showQuickMove = false) => {
+  const handleDragStart = (event: DragStartEvent) => {
+    const found = data.tasks.find((t) => t.id === event.active.id)
+    setDraggingTask(found ?? null)
+  }
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    setDraggingTask(null)
+    const { active, over } = event
+    if (!over) return
+    const targetStatus = String(over.id) as TaskStatus
+    if (['q1', 'q2', 'q3', 'q4', 'inbox'].includes(targetStatus)) {
+      const task = data.tasks.find((t) => t.id === active.id)
+      if (task && task.status !== targetStatus) {
+        updateTaskStatus(task.id, targetStatus)
+      }
+    }
+  }
+
+  const renderQuickMoveRow = (t: TaskItem) => {
     const overdue = isOverdue(t.due_date, today)
     return (
       <div
@@ -137,29 +301,27 @@ export function TasksModule() {
           </div>
         </div>
 
-        {showQuickMove && (
-          <div className="mt-2.5 flex flex-wrap gap-1 border-t border-[var(--border-subtle)] pt-2">
-            {(
-              [
-                ['q1', 'Q1'],
-                ['q2', 'Q2'],
-                ['q3', 'Q3'],
-                ['q4', 'Q4'],
-                ['two_min', '2分鐘'],
-                ['waiting', '等待'],
-              ] as [TaskStatus, string][]
-            ).map(([st, label]) => (
-              <button
-                key={st}
-                type="button"
-                onClick={() => updateTaskStatus(t.id, st)}
-                className="cursor-pointer rounded-md bg-[var(--bg-surface-2)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
-              >
-                → {label}
-              </button>
-            ))}
-          </div>
-        )}
+        <div className="mt-2.5 flex flex-wrap gap-1 border-t border-[var(--border-subtle)] pt-2">
+          {(
+            [
+              ['q1', 'Q1'],
+              ['q2', 'Q2'],
+              ['q3', 'Q3'],
+              ['q4', 'Q4'],
+              ['two_min', '2分鐘'],
+              ['waiting', '等待'],
+            ] as [TaskStatus, string][]
+          ).map(([st, label]) => (
+            <button
+              key={st}
+              type="button"
+              onClick={() => updateTaskStatus(t.id, st)}
+              className="cursor-pointer rounded-md bg-[var(--bg-surface-2)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
+            >
+              → {label}
+            </button>
+          ))}
+        </div>
       </div>
     )
   }
@@ -168,7 +330,7 @@ export function TasksModule() {
     <div>
       <PageHeader
         title="四象限待辦"
-        subtitle="艾森豪矩陣、收件匣分類、兩分鐘快辦與委派等待清單（皆支援隨時編輯）"
+        subtitle="支援直接拖曳任務切換象限（或從收件匣拖入四象限），並隨時可點擊編輯"
       />
 
       {overdueTasks.length > 0 && (
@@ -217,7 +379,7 @@ export function TasksModule() {
         active={tab}
         onChange={setTab}
         tabs={[
-          { id: 'matrix', label: '艾森豪矩陣' },
+          { id: 'matrix', label: '艾森豪矩陣（可拖曳）' },
           { id: 'inbox', label: '收件匣分類', count: inboxTasks.length },
           { id: 'two_min', label: '兩分鐘快辦', count: twoMinTasks.length },
           { id: 'waiting', label: '等待清單', count: waitingTasks.length },
@@ -225,27 +387,82 @@ export function TasksModule() {
       />
 
       {tab === 'matrix' && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {QUADRANT_META.map((q) => {
-            const list = data.tasks.filter((t) => t.status === q.id)
-            return (
-              <Card key={q.id}>
-                <div className="mb-3 flex items-center justify-between">
-                  <div>
-                    <h2 className="text-sm font-semibold">{q.title}</h2>
-                    <p className="text-xs text-[var(--text-muted)]">{q.subtitle}</p>
-                  </div>
-                  <Badge tone={q.tone}>{list.length}</Badge>
+        <DndContext
+          sensors={sensors}
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
+          onDragCancel={() => setDraggingTask(null)}
+        >
+          {/* Draggable Inbox Strip right above the 4 quadrants when Inbox has items */}
+          {inboxTasks.length > 0 && (
+            <Card className="mb-4 border-dashed">
+              <div className="mb-2.5 flex items-center justify-between">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                  <Inbox className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <span>收件匣待分類（拖曳左側把手直接丟進下方 Q1–Q4）</span>
                 </div>
-                {list.length === 0 ? (
-                  <EmptyState text="此象限目前清空" />
-                ) : (
-                  <div className="space-y-2">{list.map((t) => renderTaskRow(t, false))}</div>
-                )}
-              </Card>
-            )
-          })}
-        </div>
+                <Badge tone="amber">{inboxTasks.length}</Badge>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {inboxTasks.map((t) => (
+                  <DraggableTaskCard
+                    key={t.id}
+                    task={t}
+                    today={today}
+                    compact
+                    onComplete={() => updateTaskStatus(t.id, 'done')}
+                    onEdit={() => openEdit(t)}
+                    onDelete={() => deleteTask(t.id)}
+                  />
+                ))}
+              </div>
+            </Card>
+          )}
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {QUADRANT_META.map((q) => {
+              const list = data.tasks.filter((t) => t.status === q.id)
+              return (
+                <DroppableQuadrant
+                  key={q.id}
+                  id={q.id}
+                  title={q.title}
+                  subtitle={q.subtitle}
+                  tone={q.tone}
+                  count={list.length}
+                >
+                  {list.length === 0 ? (
+                    <EmptyState text="拖曳任務到此象限，或於上方新增" />
+                  ) : (
+                    <div className="space-y-2">
+                      {list.map((t) => (
+                        <DraggableTaskCard
+                          key={t.id}
+                          task={t}
+                          today={today}
+                          onComplete={() => updateTaskStatus(t.id, 'done')}
+                          onEdit={() => openEdit(t)}
+                          onDelete={() => deleteTask(t.id)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </DroppableQuadrant>
+              )
+            })}
+          </div>
+
+          <DragOverlay>
+            {draggingTask ? (
+              <div className="paper-card flex items-center gap-2 rounded-xl border-[var(--accent)] px-3 py-2.5 shadow-xl">
+                <GripVertical className="h-4 w-4 text-[var(--accent)]" />
+                <span className="text-sm font-semibold text-[var(--text-primary)]">
+                  {draggingTask.title}
+                </span>
+              </div>
+            ) : null}
+          </DragOverlay>
+        </DndContext>
       )}
 
       {tab === 'inbox' && (
@@ -254,7 +471,7 @@ export function TasksModule() {
           {inboxTasks.length === 0 ? (
             <EmptyState text="收件匣已全部清空歸類！" />
           ) : (
-            <div className="space-y-2.5">{inboxTasks.map((t) => renderTaskRow(t, true))}</div>
+            <div className="space-y-2.5">{inboxTasks.map((t) => renderQuickMoveRow(t))}</div>
           )}
         </Card>
       )}
@@ -298,7 +515,7 @@ export function TasksModule() {
           {waitingTasks.length === 0 ? (
             <EmptyState text="目前沒有等待中的事項" />
           ) : (
-            <div className="space-y-2.5">{waitingTasks.map((t) => renderTaskRow(t, true))}</div>
+            <div className="space-y-2.5">{waitingTasks.map((t) => renderQuickMoveRow(t))}</div>
           )}
         </Card>
       )}

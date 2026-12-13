@@ -1,59 +1,87 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { AppShell } from './components/layout/AppShell'
 import { LockScreen } from './components/layout/LockScreen'
 import { LoFiProvider } from './components/layout/LoFiPlayer'
-import { CalendarModule } from './components/modules/CalendarModule'
-import { CountersModule } from './components/modules/CountersModule'
-import { FinanceModule } from './components/modules/FinanceModule'
-import { LifeModule } from './components/modules/LifeModule'
-import { NewsModule } from './components/modules/NewsModule'
-import { ProjectsModule } from './components/modules/ProjectsModule'
-import { QuantModule } from './components/modules/QuantModule'
-import { ReadingModule } from './components/modules/ReadingModule'
-import { ResearchModule } from './components/modules/ResearchModule'
-import { SportsModule } from './components/modules/SportsModule'
-import { StudyModule } from './components/modules/StudyModule'
-import { SystemModule } from './components/modules/SystemModule'
-import { TasksModule } from './components/modules/TasksModule'
 import { TodayModule } from './components/modules/TodayModule'
 import { LifeOSProvider, useLifeOS } from './context/LifeOSContext'
 import { isSessionUnlocked, lockSession } from './lib/auth'
 
+const CalendarModule = lazy(() =>
+  import('./components/modules/CalendarModule').then((m) => ({ default: m.CalendarModule }))
+)
+const TasksModule = lazy(() =>
+  import('./components/modules/TasksModule').then((m) => ({ default: m.TasksModule }))
+)
+const ProjectsModule = lazy(() =>
+  import('./components/modules/ProjectsModule').then((m) => ({ default: m.ProjectsModule }))
+)
+const StudyModule = lazy(() =>
+  import('./components/modules/StudyModule').then((m) => ({ default: m.StudyModule }))
+)
+const ResearchModule = lazy(() =>
+  import('./components/modules/ResearchModule').then((m) => ({ default: m.ResearchModule }))
+)
+const ReadingModule = lazy(() =>
+  import('./components/modules/ReadingModule').then((m) => ({ default: m.ReadingModule }))
+)
+const NewsModule = lazy(() =>
+  import('./components/modules/NewsModule').then((m) => ({ default: m.NewsModule }))
+)
+const FinanceModule = lazy(() =>
+  import('./components/modules/FinanceModule').then((m) => ({ default: m.FinanceModule }))
+)
+const QuantModule = lazy(() =>
+  import('./components/modules/QuantModule').then((m) => ({ default: m.QuantModule }))
+)
+const CountersModule = lazy(() =>
+  import('./components/modules/CountersModule').then((m) => ({ default: m.CountersModule }))
+)
+const SportsModule = lazy(() =>
+  import('./components/modules/SportsModule').then((m) => ({ default: m.SportsModule }))
+)
+const LifeModule = lazy(() =>
+  import('./components/modules/LifeModule').then((m) => ({ default: m.LifeModule }))
+)
+const SystemModule = lazy(() =>
+  import('./components/modules/SystemModule').then((m) => ({ default: m.SystemModule }))
+)
+
+function ModuleFallback() {
+  return (
+    <div className="space-y-4 py-4">
+      <div className="h-8 w-44 animate-pulse rounded-xl bg-[var(--bg-surface-2)]" />
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="paper-card h-44 animate-pulse rounded-2xl" />
+        <div className="paper-card h-44 animate-pulse rounded-2xl" />
+      </div>
+    </div>
+  )
+}
+
 function ActiveModuleView() {
   const { activeModule } = useLifeOS()
 
-  switch (activeModule) {
-    case 'today':
-      return <TodayModule />
-    case 'calendar':
-      return <CalendarModule />
-    case 'tasks':
-      return <TasksModule />
-    case 'projects':
-      return <ProjectsModule />
-    case 'study':
-      return <StudyModule />
-    case 'research':
-      return <ResearchModule />
-    case 'reading':
-      return <ReadingModule />
-    case 'news':
-      return <NewsModule />
-    case 'finance':
-      return <FinanceModule />
-    case 'quant':
-      return <QuantModule />
-    case 'counters':
-      return <CountersModule />
-    case 'sports':
-      return <SportsModule />
-    case 'life':
-      return <LifeModule />
-    case 'system':
-      return <SystemModule />
-    default:
-      return <TodayModule />
+  if (activeModule === 'today') {
+    return <TodayModule />
   }
+
+  return (
+    <Suspense fallback={<ModuleFallback />}>
+      {activeModule === 'calendar' && <CalendarModule />}
+      {activeModule === 'tasks' && <TasksModule />}
+      {activeModule === 'projects' && <ProjectsModule />}
+      {activeModule === 'study' && <StudyModule />}
+      {activeModule === 'research' && <ResearchModule />}
+      {activeModule === 'reading' && <ReadingModule />}
+      {activeModule === 'news' && <NewsModule />}
+      {activeModule === 'finance' && <FinanceModule />}
+      {activeModule === 'quant' && <QuantModule />}
+      {activeModule === 'counters' && <CountersModule />}
+      {activeModule === 'sports' && <SportsModule />}
+      {activeModule === 'life' && <LifeModule />}
+      {activeModule === 'system' && <SystemModule />}
+    </Suspense>
+  )
 }
 
 export default function App() {
