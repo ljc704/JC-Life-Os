@@ -318,6 +318,21 @@ function doGet(e) {
       });
     }
 
+    if (action === 'ai_status') {
+      const props = PropertiesService.getScriptProperties();
+      const apiKey = (props.getProperty('GEMINI_API_KEY') || '').trim();
+      const model = (props.getProperty('GEMINI_MODEL') || 'gemini-2.5-flash').trim();
+      return jsonOutput_({
+        ok: true,
+        configured: Boolean(apiKey),
+        model,
+        message: apiKey
+          ? `站內 Gemini AI 已就緒（模型：${model}）`
+          : '尚未在 Apps Script 指令碼屬性設定 GEMINI_API_KEY',
+        syncedAt: formatNowTaipei_(),
+      });
+    }
+
     // 每次讀取全站資料前，自動解析 00_Gemini_Zone 的 pending 項目
     const geminiSyncedCount = processGeminiZone();
     const allData = readAllData_();
@@ -352,12 +367,17 @@ function doPost(e) {
       return jsonOutput_({ ok: false, message: auth.message });
     }
 
+    const action = body.action || 'upsert_sheet';
+
+    // AI 對話不需要鎖定試算表，直接呼叫 Gemini API 並回傳結構化修改提案
+    if (action === 'ai_chat') {
+      return jsonOutput_(handleAiChat_(body));
+    }
+
     hasLock = lock.tryLock(15000);
     if (!hasLock) {
       return jsonOutput_({ ok: false, message: '試算表忙碌中，系統稍後將自動重試。' });
     }
-
-    const action = body.action || 'upsert_sheet';
 
     if (action === 'upsert_sheets') {
       const sheetsMap = body.sheets || {};
@@ -1353,5 +1373,174 @@ function checkUpcomingReminders() {
     props.setProperty(sentPropKey, JSON.stringify(Array.from(sentSet)));
   }
 }
+
+/* ============================================================================
+ * 10. 站內 Gemini AI 秘書（懂「新增／修改／移動／完成／刪除」＋個人資料問答）
+ *     指令碼屬性設定：
+ *       GEMINI_API_KEY  = 你的 Google AI Studio API Key（免費申請）
+ *       GEMINI_MODEL    = 選填，預設 gemini-2.5-flash
+ * ========================================================================== */
+
+function handleAiChat_(body) {
+  const props = PropertiesService.getScriptProperties();
+  const apiKey = (props.getProperty('GEMINI_API_KEY') || '').trim();
+  if (!apiKey) {
+    return {
+      ok: false,
+      message:
+        '尚未設定 GEMINI_API_KEY。請至 Apps Script「專案設定 → 指令碼屬性」新增 GEMINI_API_KEY，並重新部署新版本。',
+    };
+  }
+
+  const model = (props.getProperty('GEMINI_MODEL') || 'gemini-2.5-flash').trim();
+  const userMessage = String(body.message || '').trim();
+  if (!userMessage) {
+    return { ok: false, message: '請輸入給 AI 助理的指令或問題。' };
+  }
+
+  const today = String(body.today || Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd'));
+  const weekday = String(body.weekday || '');
+  const snapshot = body.contextSnapshot || {};
+  const history = Array.isArray(body.history) ? body.history.slice(-8) : [];
+
+  const systemPrompt = [
+    '你是 JC Life OS 的專屬個人生活管理 AI 秘書，使用繁體中文（台灣用語）簡潔回覆。',
+    `今天是 ${today}（${weekday}）。一週的第一天是星期日。day_of_week 編碼規則：1=週一, 2=週二, 3=週三, 4=週四, 5=週五, 6=週六, 7=週日。`,
+    '',
+    '你必須精準理解使用者的「修改、改期、移動象限、標記完成、刪除、新增」意圖，以及對現有資料的提問。',
+    '以下是使用者目前系統內的資料快照（含每筆資料的精確 id）：',
+    JSON.stringify(snapshot),
+    '',
+    '請務必回傳嚴格合法的 JSON 物件（不可有 markdown 圍欄），格式如下：',
+    '{',
+    '  "reply": "給使用者的簡潔繁體中文說明或回答",',
+    '  "actions": [',
+    '    {',
+    '      "op": "動作代碼",',
+    '      "id": "若為修改/完成/刪除/打卡/更新進度，必填上方快照中對應的精確 id；新增時省略或留空",',
+    '      "summary": "給使用者預覽確認的一句話變更摘要（修改時請寫清楚從什麼改成什麼）",',
+    '      "data": { /* 欄位物件 */ }',
+    '    }',
+    '  ]',
+    '}',
+    '',
+    '支援的 op 與 data 欄位：',
+    '- add_event: { title, date(YYYY-MM-DD), start_time(HH:mm), end_time(HH:mm), category("一般"|"課業"|"考試"|"專案"|"運動"|"生活"), notes }',
+    '- update_event (需 id): data 僅放要改的欄位 { title?, date?, start_time?, end_time?, category?, notes? }',
+    '- delete_event (需 id): data 為 {}',
+    '- add_task: { title, status("inbox"|"q1"|"q2"|"q3"|"q4"|"two_min"|"waiting"), due_date(YYYY-MM-DD 或 ""), target }',
+    '- update_task (需 id): data 僅放要改的欄位 { title?, status?, due_date?, target? }',
+    '- complete_task (需 id): data 為 {}（標記已完成）',
+    '- reopen_task (需 id): data 為 { status? }（恢復未完成，預設 inbox）',
+    '- delete_task (需 id): data 為 {}',
+    '- add_schedule: { day_of_week(1..7), period, start_time(HH:mm), end_time(HH:mm), course_name, room, instructor }',
+    '- update_schedule (需 id): data 僅放要改的欄位 { day_of_week?, period?, start_time?, end_time?, course_name?, room?, instructor? }',
+    '- delete_schedule (需 id): data 為 {}',
+    '- toggle_habit (需 id): data 為 { date?(YYYY-MM-DD，預設今天) }（打卡或取消打卡）',
+    '- add_habit: { title }',
+    '- add_book: { title, total_pages(數字), current_page?(數字), status("want"|"reading"|"done"|"hold") }',
+    '- update_book_progress (需 id): { current_page(數字), status?("want"|"reading"|"done"|"hold") }',
+    '- add_counter: { title, type("countdown"|"countup"), target_date(YYYY-MM-DD), pinned(boolean) }',
+    '- update_project (需 id): { title?, status?("todo"|"doing"|"done"), progress?(0..100), end_date? }',
+    '- add_subtask: { project_id(對應 projects[].id), title }',
+    '- add_quote: { quote, source, tag }',
+    '',
+    '重要規則：',
+    '1. 只要使用者要「改、調、移、延後、提前、改名、完成、刪掉」某筆既有項目，務必從快照比對出最符合的 id，使用 update_*/complete_*/delete_*，絕不要誤用 add_* 重複建立！',
+    '2. 若快照中有多個高度相似的項目導致無法確定要改哪一筆，請在 reply 簡短向使用者確認，並回傳 actions: []。',
+    '3. 若使用者只是提問（例如「這週哪天有空？」「總結待辦」），請直接根據快照回答於 reply，actions 回傳 []。',
+    '4. 相對日期（明天、後天、這週五、下週一）請依照今天 ' + today + '（' + weekday + '）準確換算為 YYYY-MM-DD。',
+  ].join('\n');
+
+  const contents = [];
+  history.forEach((h) => {
+    if (!h || !h.text) return;
+    contents.push({
+      role: h.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: String(h.text).slice(0, 1500) }],
+    });
+  });
+  contents.push({ role: 'user', parts: [{ text: userMessage }] });
+
+  const endpoint =
+    'https://generativelanguage.googleapis.com/v1beta/models/' +
+    encodeURIComponent(model) +
+    ':generateContent?key=' +
+    encodeURIComponent(apiKey);
+
+  try {
+    const res = UrlFetchApp.fetch(endpoint, {
+      method: 'post',
+      contentType: 'application/json',
+      muteHttpExceptions: true,
+      payload: JSON.stringify({
+        system_instruction: { parts: [{ text: systemPrompt }] },
+        contents: contents,
+        generationConfig: {
+          temperature: 0.2,
+          responseMimeType: 'application/json',
+        },
+      }),
+    });
+
+    const code = res.getResponseCode();
+    const text = res.getContentText();
+    if (code < 200 || code >= 300) {
+      let errMsg = `Gemini API 回傳 HTTP ${code}`;
+      try {
+        const parsedErr = JSON.parse(text);
+        if (parsedErr && parsedErr.error && parsedErr.error.message) {
+          errMsg = parsedErr.error.message;
+        }
+      } catch (_e) {}
+      return { ok: false, message: 'AI 呼叫失敗：' + errMsg };
+    }
+
+    const payload = JSON.parse(text);
+    const rawOut =
+      payload &&
+      payload.candidates &&
+      payload.candidates[0] &&
+      payload.candidates[0].content &&
+      payload.candidates[0].content.parts &&
+      payload.candidates[0].content.parts[0] &&
+      payload.candidates[0].content.parts[0].text;
+
+    if (!rawOut) {
+      return { ok: false, message: 'Gemini 未回傳有效內容，請再試一次。' };
+    }
+
+    const cleaned = String(rawOut)
+      .replace(/^```json\s*/i, '')
+      .replace(/^```\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+
+    let parsed;
+    try {
+      parsed = JSON.parse(cleaned);
+    } catch (_parseErr) {
+      return {
+        ok: true,
+        reply: cleaned,
+        actions: [],
+        model,
+      };
+    }
+
+    return {
+      ok: true,
+      reply: String(parsed.reply || '已完成解析，請確認下方變更提案：'),
+      actions: Array.isArray(parsed.actions) ? parsed.actions : [],
+      model,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: '呼叫 Gemini 發生例外：' + (err && err.message ? err.message : String(err)),
+    };
+  }
+}
+
 
 

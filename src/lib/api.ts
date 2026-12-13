@@ -18,10 +18,55 @@ export function isRemoteConfigured(config: SyncConfig): boolean {
  * Apps Script URL and passphrase are NEVER hardcoded in source code.
  * They are read strictly from browser localStorage via SyncConfig.
  */
+export interface AiActionItem {
+  op:
+    | 'add_event'
+    | 'update_event'
+    | 'delete_event'
+    | 'add_task'
+    | 'update_task'
+    | 'complete_task'
+    | 'reopen_task'
+    | 'delete_task'
+    | 'add_schedule'
+    | 'update_schedule'
+    | 'delete_schedule'
+    | 'toggle_habit'
+    | 'add_habit'
+    | 'add_book'
+    | 'update_book_progress'
+    | 'add_counter'
+    | 'update_project'
+    | 'add_subtask'
+    | 'add_quote'
+  id?: string
+  summary: string
+  data?: Record<string, unknown>
+}
+
+export interface AiChatResponse {
+  ok: boolean
+  message?: string
+  reply?: string
+  actions?: AiActionItem[]
+  model?: string
+}
+
+export interface AiStatusResponse extends SyncResponse {
+  configured?: boolean
+  model?: string
+}
+
 export async function fetchFromAppsScript(
   config: SyncConfig,
-  action: 'read_all' | 'fetch_rss' | 'ping' | 'send_briefing_now' | 'test_push_notification' = 'read_all'
-): Promise<SyncResponse> {
+  action:
+    | 'read_all'
+    | 'fetch_rss'
+    | 'ping'
+    | 'send_briefing_now'
+    | 'test_push_notification'
+    | 'ai_status' = 'read_all'
+): Promise<AiStatusResponse> {
   if (!isRemoteConfigured(config)) {
     return {
       ok: false,
@@ -141,3 +186,43 @@ export async function pushAllDataToAppsScript(
     }
   }
 }
+
+export async function sendAiChatToAppsScript(
+  config: SyncConfig,
+  payload: {
+    message: string
+    history: { role: 'user' | 'assistant'; text: string }[]
+    contextSnapshot: Record<string, unknown>
+    today: string
+    weekday: string
+  }
+): Promise<AiChatResponse> {
+  if (!isRemoteConfigured(config)) {
+    return {
+      ok: false,
+      message: '請先至「覆盤與系統」設定 Apps Script 網址與通關密語，並在 Apps Script 填入 GEMINI_API_KEY。',
+    }
+  }
+
+  try {
+    const res = await fetch(config.appsScriptUrl.trim(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'ai_chat',
+        passphrase: config.passphrase.trim(),
+        ...payload,
+      }),
+    })
+    if (!res.ok) {
+      return { ok: false, message: `AI 端點回應錯誤（HTTP ${res.status}）` }
+    }
+    return (await res.json()) as AiChatResponse
+  } catch (err) {
+    return {
+      ok: false,
+      message: `無法連線至 AI 端點：${err instanceof Error ? err.message : '網路錯誤'}`,
+    }
+  }
+}
+

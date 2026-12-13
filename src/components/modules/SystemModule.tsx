@@ -16,6 +16,7 @@ import {
   Send,
   Shuffle,
   Smartphone,
+  Sparkles,
   Sun,
   Trash2,
   Upload,
@@ -34,6 +35,7 @@ import {
 } from 'recharts'
 import { useLifeOS } from '../../context/LifeOSContext'
 import { GEMINI_QUICK_COMMAND_EXAMPLE, GEMINI_ZONE_SYSTEM_PROMPT } from '../../data/geminiPrompt'
+import { fetchFromAppsScript } from '../../lib/api'
 import {
   doesPassphraseMatchSitePassword,
   getSitePasswordHash,
@@ -113,6 +115,24 @@ export function SystemModule() {
   const [archiveSearch, setArchiveSearch] = useState('')
   const [copiedPrompt, setCopiedPrompt] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const [aiChecking, setAiChecking] = useState(false)
+  const [aiStatusText, setAiStatusText] = useState<string | null>(null)
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null)
+
+  const handleCheckAiStatus = async () => {
+    setAiChecking(true)
+    const res = await fetchFromAppsScript(syncConfig, 'ai_status')
+    setAiChecking(false)
+    if (res.ok) {
+      setAiConfigured(Boolean(res.configured))
+      setAiStatusText(res.message)
+      showToast(res.message, res.configured ? 'success' : 'warn')
+    } else {
+      setAiConfigured(false)
+      setAiStatusText(res.message)
+      showToast(res.message, 'warn')
+    }
+  }
 
   useEffect(() => {
     setUrlInput(syncConfig.appsScriptUrl)
@@ -856,6 +876,71 @@ export function SystemModule() {
                   清空全部紀錄
                 </Button>
               </div>
+            </div>
+          </Card>
+
+          {/* Built-in Gemini AI Assistant Setup Card */}
+          <Card>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="flex items-center gap-2 text-sm font-semibold">
+                  <Sparkles className="h-4 w-4 text-[var(--accent)]" />
+                  站內 Gemini AI 秘書（懂新增、修改、改期、移動、完成與刪除）
+                </h2>
+                <p className="mt-1 text-xs text-[var(--text-muted)]">
+                  點右下角「AI 秘書」（或按 Ctrl+J／手機頂部 AI 按鈕），直接用自然語言下指令修改現有行程、待辦、課表、習慣與書單。API Key 僅存在你的 Apps Script 後端，絕不外洩。
+                </p>
+              </div>
+              <Badge
+                tone={
+                  aiConfigured === true ? 'sage' : aiConfigured === false ? 'amber' : 'neutral'
+                }
+              >
+                {aiConfigured === true
+                  ? 'Gemini AI 已就緒'
+                  : aiConfigured === false
+                    ? '尚未設定 Key'
+                    : '點擊檢查狀態'}
+              </Badge>
+            </div>
+
+            {aiStatusText && (
+              <div className="mt-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                {aiStatusText}
+              </div>
+            )}
+
+            <div className="mt-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3 text-xs leading-relaxed text-[var(--text-secondary)]">
+              <div className="font-semibold text-[var(--text-primary)]">3 步驟免費啟用站內 AI：</div>
+              <ol className="mt-1.5 list-decimal space-y-1 pl-4">
+                <li>
+                  前往 Google AI Studio（aistudio.google.com/apikey）免費建立一組 Gemini API Key。
+                </li>
+                <li>
+                  開啟你的 Apps Script → 左側「專案設定」→「指令碼屬性」→ 新增屬性{' '}
+                  <code className="rounded bg-[var(--bg-surface)] px-1 py-0.5 font-mono-num text-[11px]">
+                    GEMINI_API_KEY
+                  </code>{' '}
+                  並貼上金鑰（預設模型 <code className="font-mono-num text-[11px]">gemini-2.5-flash</code>）。
+                </li>
+                <li>
+                  將最新的 <code className="font-mono-num text-[11px]">apps-script/Code.gs</code> 貼上並「部署 → 管理部署作業 → 建立新版本」，再按下方測試即可！
+                </li>
+              </ol>
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button
+                type="button"
+                id="btn-check-ai-status"
+                size="sm"
+                variant="primary"
+                onClick={() => void handleCheckAiStatus()}
+                disabled={aiChecking || !syncConfig.appsScriptUrl || !syncConfig.passphrase}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {aiChecking ? '檢查中…' : '檢查 AI 連線狀態'}
+              </Button>
             </div>
           </Card>
 

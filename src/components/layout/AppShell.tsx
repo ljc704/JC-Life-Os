@@ -9,6 +9,7 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Sun,
   X,
 } from 'lucide-react'
@@ -20,6 +21,7 @@ import { getNotificationPermission } from '../../lib/notifications'
 import { cn, getTodayISO } from '../../lib/utils'
 import type { ModuleId, TaskStatus } from '../../types/lifeos'
 import { Button, CustomSelect, Input } from '../ui/Primitives'
+import { AiAssistantDrawer } from './AiAssistantDrawer'
 import { LoFiPlayer } from './LoFiPlayer'
 
 const GROUPS: NavItem['group'][] = ['核心日常', '學習與成長', '財經與量化', '生活與系統']
@@ -61,6 +63,18 @@ export function AppShell({
   } = useLifeOS()
 
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [aiOpen, setAiOpen] = useState(false)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault()
+        setAiOpen((o) => !o)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   // S25+ Mobile One-Handed Quick-Capture Sheet
   const [quickOpen, setQuickOpen] = useState(false)
@@ -328,6 +342,19 @@ export function AppShell({
         </div>
 
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            id="btn-ai-mobile"
+            onClick={() => {
+              hapticTap()
+              setAiOpen(true)
+            }}
+            className="flex h-8 items-center gap-1 cursor-pointer rounded-lg border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2 text-xs font-semibold text-[var(--accent)]"
+            aria-label="開啟 AI 秘書"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>AI</span>
+          </button>
           <button
             type="button"
             id="btn-notif-mobile"
@@ -619,6 +646,21 @@ export function AppShell({
           </div>
         </div>
       )}
+
+      {/* Desktop Floating AI Assistant Pill */}
+      <button
+        type="button"
+        id="btn-ai-desktop"
+        onClick={() => setAiOpen(true)}
+        title="開啟 Life OS AI 秘書（Ctrl+J）"
+        className="fixed right-6 bottom-6 z-30 hidden cursor-pointer items-center gap-2 rounded-2xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-fg)] shadow-lg transition-transform hover:scale-[1.02] active:scale-95 lg:flex"
+      >
+        <Sparkles className="h-4 w-4" />
+        <span>AI 秘書</span>
+      </button>
+
+      {/* AI Assistant Drawer (Desktop Slide-over + Mobile Bottom Sheet) */}
+      <AiAssistantDrawer open={aiOpen} onClose={() => setAiOpen(false)} />
 
       {/* Subtle Toast Notification */}
       {toast && (
