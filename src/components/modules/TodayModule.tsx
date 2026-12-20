@@ -1,6 +1,7 @@
 import {
   ArrowRight,
   BookOpen,
+  Brain,
   Calendar,
   CheckCircle2,
   Circle,
@@ -12,8 +13,9 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useLifeOS } from '../../context/LifeOSContext'
+import { enrichStudyRows } from '../../lib/studyEngine'
 import { diffDays, getTodayISO, getTodayWeekday, getWeekdayName, isOverdue } from '../../lib/utils'
 import { Badge, Button, Card, Input, PageHeader, ProgressBar } from '../ui/Primitives'
 
@@ -39,6 +41,14 @@ export function TodayModule() {
   const doneToday = data.tasks.filter((t) => t.status === 'done' && t.completed_at === today).length
   const readingBooks = data.books.filter((b) => b.status === 'reading')
   const pendingGemini = data.geminiZone.filter((g) => g.status === 'pending').length
+
+  const studyToday = useMemo(() => {
+    const list = enrichStudyRows(data.studyMatrix, today)
+    return {
+      reviews: list.filter((e) => e.isDueToday),
+      previews: list.filter((e) => e.needsPreview),
+    }
+  }, [data.studyMatrix, today])
 
   const todayClasses = data.scheduleBase
     .filter((s) => s.day_of_week === weekday)
@@ -197,6 +207,49 @@ export function TodayModule() {
           )}
         </Card>
       </section>
+
+      {/* Daily Ebbinghaus Review & Preview Strip */}
+      {(studyToday.reviews.length > 0 || studyToday.previews.length > 0) && (
+        <Card className="border-[var(--accent)]/25 bg-[var(--accent-soft)]/25">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Brain className="h-4 w-4 text-[var(--accent)]" />
+              <span className="text-sm font-semibold text-[var(--text-primary)]">今日預習與複習</span>
+              {studyToday.reviews.length > 0 && (
+                <Badge tone="rust">待複習 {studyToday.reviews.length}</Badge>
+              )}
+              {studyToday.previews.length > 0 && (
+                <Badge tone="slate">待預習 {studyToday.previews.length}</Badge>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveModule('study')}
+              className="flex cursor-pointer items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
+            >
+              前往讀書 <ArrowRight className="h-3 w-3" />
+            </button>
+          </div>
+          <div className="mt-2.5 flex flex-wrap gap-1.5 text-xs">
+            {studyToday.reviews.slice(0, 4).map((e) => (
+              <span
+                key={`tr_${e.row.id}`}
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[var(--text-primary)]"
+              >
+                複習：{e.row.course} · {e.row.chapter}
+              </span>
+            ))}
+            {studyToday.previews.slice(0, 3).map((e) => (
+              <span
+                key={`tp_${e.row.id}`}
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[var(--slate)]"
+              >
+                預習：{e.row.course} · {e.meta.previewTopic}
+              </span>
+            ))}
+          </div>
+        </Card>
+      )}
 
       {/* Main Two Columns: Agenda & Q1 Focus */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">

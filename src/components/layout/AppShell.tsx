@@ -18,6 +18,7 @@ import { MOBILE_PRIMARY_IDS, NAV_ITEMS, type NavItem } from '../../config/naviga
 import { useLifeOS } from '../../context/LifeOSContext'
 import { hapticTap } from '../../lib/haptics'
 import { getNotificationPermission } from '../../lib/notifications'
+import { enrichStudyRows } from '../../lib/studyEngine'
 import { cn, getTodayISO } from '../../lib/utils'
 import type { ModuleId, TaskStatus } from '../../types/lifeos'
 import { Button, CustomSelect, Input } from '../ui/Primitives'
@@ -125,15 +126,20 @@ export function AppShell({
   const notifGranted = getNotificationPermission() === 'granted'
 
   const badges = useMemo<Partial<Record<ModuleId, number>>>(() => {
+    const today = getTodayISO()
     const openTasks = data.tasks.filter((t) => t.status !== 'done').length
     const pendingGemini = data.geminiZone.filter((g) => g.status === 'pending').length
     const readingBooks = data.books.filter((b) => b.status === 'reading').length
+    const dueStudy = enrichStudyRows(data.studyMatrix, today).filter(
+      (e) => e.isDueToday || e.needsPreview
+    ).length
     return {
       calendar: pendingGemini > 0 ? pendingGemini : undefined,
       tasks: openTasks > 0 ? openTasks : undefined,
+      study: dueStudy > 0 ? dueStudy : undefined,
       reading: readingBooks > 0 ? readingBooks : undefined,
     }
-  }, [data.tasks, data.geminiZone, data.books])
+  }, [data.tasks, data.geminiZone, data.books, data.studyMatrix])
 
   const activeNav = NAV_ITEMS.find((n) => n.id === activeModule) ?? NAV_ITEMS[0]
   const isConnected = Boolean(syncConfig.appsScriptUrl && syncConfig.passphrase)

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jc-life-os-v11'
+const CACHE_NAME = 'jc-life-os-v12'
 const SHELL_ASSETS = ['./', './index.html', './manifest.json', './icon.svg']
 
 self.addEventListener('install', (event) => {
